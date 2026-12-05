@@ -475,10 +475,11 @@ config:
     ASPNETCORE_ENVIRONMENT: "Production"
     ASPNETCORE_URLS: "http://+:8080"
 
-# Chart-managed Secret. When secret.create=true, HONUA_ADMIN_PASSWORD and
-# Security__ConnectionEncryption__MasterKey are required. Non-development
-# deployments also require ConnectionStrings__DefaultConnection unless the
-# PostgreSQL subchart or chart-managed PostGIS derives it. Empty strings are omitted before validation.
+# Chart-managed Secret. When secret.create=true, supply HONUA_ADMIN_PASSWORD.
+# The chart requires Security__ConnectionEncryption__MasterKey when
+# security.managedKeys.provider is empty for compatibility with older images.
+# Supply ConnectionStrings__DefaultConnection unless the PostgreSQL subchart
+# or chart-managed PostGIS derives it. Empty strings are omitted before validation.
 # When secret.create=false, provide secret.name or at least one extraEnvFrom
 # source that supplies the required runtime variables.
 secret:

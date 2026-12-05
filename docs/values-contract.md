@@ -52,7 +52,9 @@ helm upgrade --install honua ./honua \
 The PostgreSQL subchart is development-only. It does not include PostGIS, so
 production deployments must use an external PostGIS-enabled database and provide
 `ConnectionStrings__DefaultConnection` through a Kubernetes Secret or external
-environment source.
+environment source. The master-key requirements in the table cover chart
+compatibility with older server images. Use managed wrapping keys in production
+with a server image that supports managed key custody.
 
 When `secret.create=false`, the chart only verifies that `secret.name` or
 `extraEnvFrom` names a source. It cannot inspect external Secret or ConfigMap
@@ -175,6 +177,51 @@ projected token. Preserve old key versions when rotating them, and keep
 custody checks must be run with the live deployed identities before claiming
 provider or hybrid transport qualification.
 [Per-hop TLS evidence](https://github.com/honua-io/honua-iac/blob/trunk/docs/tls-qualification.md)
+
+## Qualify ingress TLS
+
+The chart serves HTTP on port 8080 and delegates the TLS listener and its
+negotiation policy to the ingress or load-balancer controller. Apply the
+controller's settings, then verify the actual listener from a client that
+can reach it. Helm rendering verifies the annotations only.
+
+This site override uses an internal NLB managed by the AWS Load Balancer
+Controller. Set `aws-load-balancer-type` when creating the Service and use an
+ACM certificate for the deployment hostname. The TCP target carries HTTP
+from the NLB to Honua on port 8080, so configure the public HTTPS URL and
+emit HSTS for requests forwarded through that target. The production ingress-nginx `/metrics`
+deny rule does not apply to direct Service traffic. Restrict all access to the
+NLB to the intended network and enforce any route-level restrictions at your
+gateway if the deployment needs them.
+
+```yaml
+config:
+  env:
+    Public__BaseUrl: https://honua.example.com
+    SecurityHeaders__HstsHttpsOnly: "false"
+ingress:
+  enabled: false
+service:
+  type: LoadBalancer
+  port: 443
+  targetPort: 8080
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: external
+    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internal
+    service.beta.kubernetes.io/aws-load-balancer-ssl-cert: arn:aws:acm:us-west-2:123456789012:certificate/33333333-3333-3333-3333-333333333333
+    service.beta.kubernetes.io/aws-load-balancer-ssl-ports: "443"
+    service.beta.kubernetes.io/aws-load-balancer-backend-protocol: tcp
+    service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy: ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09
+```
+
+Record the live NLB policy, verify the endpoint with the hybrid preference
+probe and correlate the results with `tls_protocol_version` and
+`tls_keyexchange` in the NLB access logs. Record the target hop as HTTP.
+[AWS controller TLS annotations](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/service/annotations/#tls)
+[NLB TLS policies](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/describe-ssl-policies.html)
+[NLB access logs](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/load-balancer-access-logs.html)
+[Per-hop TLS probe](https://github.com/honua-io/honua-iac/blob/trunk/docs/tls-qualification.md)
 
 ## Licensing in 2026.1 and re-enabling in 2026.2
 
