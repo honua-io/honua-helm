@@ -785,9 +785,11 @@ in the Job object, the durable job record or the server logs. This covers:
 - an existing Secret, such as the release harness's `honua-runtime`, read by
   key in the `worker` scope or whole in the `server` scope.
 
-None of these needs a cloud secret reference any more. Neither the job
-ServiceAccount nor the server's Role needs any Secret permission, because the
-kubelet resolves the Secret.
+The kubelet resolves Kubernetes Secret references for the server and jobs.
+If the chart sets `config.env.Licensing__TrustedKeysSecretRef`, the chart forwards
+the reference to the GP worker through its scoped ConfigMap. With AWS Secrets
+Manager, both workload identities need `secretsmanager:GetSecretValue` on the
+trust-map secret ARN.
 
 A few values are copied as literals, because the Deployment sets them directly
 rather than through `envFrom`:

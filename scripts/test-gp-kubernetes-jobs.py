@@ -182,12 +182,17 @@ extra = helm('--set', 'extraEnvFrom[0].secretRef.name=platform-db',
              '--set', 'geoprocessing.kubernetesJobs.workerExtraEnvFrom[0].secretRef.name=worker-db',
              '--set', 'geoprocessing.kubernetesJobs.workerExtraEnvFrom[1].configMapRef.name=worker-cfg',
              '--set', 'geoprocessing.kubernetesJobs.workerExtraEnvFrom[1].prefix=PLATFORM_',
-             '--set', 'licensing.licenseSecretRef.name=honua-license')
+             '-f', 'honua/ci-values/licensing-enabled.yaml')
 extra_config = find(extra, 'ConfigMap', '-gp-kubernetes-jobs')['data']
 assert extra_config['ControlPlane__Kubernetes__DefaultEnvFromSecrets__1'] == 'worker-db'
 assert extra_config['ControlPlane__Kubernetes__DefaultEnvFromConfigMaps__1'] == 'worker-cfg:PLATFORM_'
 assert 'platform-db' not in extra_config.values() and 'platform-cfg' not in extra_config.values()
-assert workload_entries(extra)['k8s.env.Licensing__LicenseContent.secretKeyRef'] == 'honua-license:license.json'
+assert workload_entries(extra)['k8s.env.Licensing__LicenseContent.secretKeyRef'] == 'honua-license:signed-license.json'
+assert workload_entries(extra)['env.Licensing__Mode'] == 'Enabled'
+assert workload_entries(extra)['env.Licensing__Edition'] == 'Pro'
+assert worker_config(extra)['Licensing__TrustedKeysSecretRef'] == (
+    'aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-trust-AbCdEf'
+)
 
 # environmentScope=server restores the pre-#110 behaviour: the server's own sources, in order.
 full = helm('--set', 'geoprocessing.kubernetesJobs.environmentScope=server',

@@ -216,11 +216,22 @@ licensing:
   licenseSecretRef:
     name: honua-license
     key: signed-license.json
+config:
+  env:
+    Licensing__TrustedKeysSecretRef: "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-trust-AbCdEf"
 ```
 
-The Secret key is mapped to `Licensing__LicenseContent` using `secretKeyRef`;
-license contents are not stored in chart values. Existing `extraEnv`/`extraEnvFrom`
-license sources, trusted keys, and mounted `Licensing__LicensePath` remain usable.
+The chart maps the Kubernetes Secret key to `Licensing__LicenseContent` using
+`secretKeyRef`. Store a JSON object that maps each signing key ID to its raw
+ML-DSA-65 public key encoded as `base64url:<key>` in the trust-map secret.
+Grant `secretsmanager:GetSecretValue` on this exact ARN to the workload identities
+for the server and, if enabled, the geoprocessing job ServiceAccount. During
+rotation, add the replacement key under a new ID before issuing its first license.
+
+For a deployment without AWS Secrets Manager, set
+`config.env.Licensing__TrustedKeys__<key-id>` to the corresponding public key.
+Existing `extraEnv`/`extraEnvFrom` license sources and mounted
+`Licensing__LicensePath` remain usable.
 An empty `licensing.edition` or secret name emits no override for that setting.
 Dedicated licensing values take precedence over `envFrom`; duplicate explicit
 `extraEnv` entries for settings managed by `licensing` are rejected. In Enabled

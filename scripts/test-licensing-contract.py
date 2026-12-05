@@ -48,6 +48,11 @@ env = env_values(container(enabled, 'Deployment'))
 assert env['Licensing__Mode'] == 'Enabled'
 assert env['Licensing__Edition'] == 'Pro'
 assert env['Licensing__LicenseContent'] == {'secretKeyRef': {'name': 'honua-license', 'key': 'signed-license.json'}}
+license_trust_ref = 'aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-trust-AbCdEf'
+app_config_names = {item['configMapRef']['name'] for item in container(enabled, 'Deployment')['envFrom']
+                    if 'configMapRef' in item}
+assert any(item['kind'] == 'ConfigMap' and item['metadata']['name'] in app_config_names
+           and item.get('data', {}).get('Licensing__TrustedKeysSecretRef') == license_trust_ref for item in enabled)
 assert not any(item['metadata']['name'].endswith('-preflight-license-status') for item in enabled)
 assert not any(item['metadata']['name'].endswith('-preflight-license-status') for item in render('--set', 'preflight.enabled=false'))
 assert 'mode' in render('--set', 'licensing.mode=Disable', succeeds=False)

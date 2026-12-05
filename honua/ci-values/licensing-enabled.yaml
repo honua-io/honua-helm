@@ -5,3 +5,6 @@ licensing:
   licenseSecretRef:
     name: honua-license
     key: signed-license.json
+config:
+  env:
+    Licensing__TrustedKeysSecretRef: "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-trust-AbCdEf"
