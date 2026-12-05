@@ -12,6 +12,18 @@ repository="${HONUA_IMAGE_REPOSITORY:-ghcr.io/honua-io/honua-server}"
 [[ "$digest_a" != "$digest_b" ]] || { echo "distinct-digest smoke refuses identical A/B digests" >&2; exit 1; }
 mkdir -p "$evidence"
 
+fixture_secret="$release-smoke-runtime"
+
+# The published AOT and JIT manifests for server 532565b expect a local
+# connection-encryption key. A smoke must use one configuration across all phases.
+historical_digest() {
+  case "$1" in
+    sha256:dbfd0cb4e3eecf2342f466d62a58d2abdc0f33daac6d2deb57f3d975d186efab|\
+    sha256:5634572e5374e653b5125a1a452eacd050ecfe69232da0dab515095d6974ec53) echo true ;;
+    *) echo false ;;
+  esac
+}
+
 assert_equal() { [[ "$1" == "$2" ]] || { echo "expected '$1', observed '$2'" >&2; return 1; }; }
 
 capture_phase() {
@@ -25,16 +37,27 @@ capture_phase() {
   kubectl get deployment "$release-honua" -n "$namespace" -o json > "$dir/deployment.json"
   kubectl get replicaset -n "$namespace" -l app.kubernetes.io/instance="$release" -o json > "$dir/replicasets.json"
   kubectl get pods -n "$namespace" -l app.kubernetes.io/instance="$release" -o json > "$dir/pods.json"
-  helm test "$release" -n "$namespace" --logs --timeout 5m | tee "$dir/helm-test.log"
-  # Helm --logs prints Pod hooks; collect the completed Job explicitly.
+  helm test "$release" -n "$namespace" --timeout 5m | tee "$dir/helm-test.log"
+  # Helm --logs treats the Job hook as a Pod. Read each hook by resource kind.
+  kubectl logs -n "$namespace" "pod/$release-honua-test-connection" | tee -a "$dir/helm-test.log"
   kubectl logs -n "$namespace" "job/$release-honua-preflight-license-status" | tee -a "$dir/helm-test.log"
   grep -Fq "license status check passed: mode=disabled" "$dir/helm-test.log"
 
-  local rendered image_id marker marker_sha seed_count config_checksum secret_checksum
+  local rendered image_id marker marker_sha seed_count config_checksum secret_checksum node container_id
   rendered="$(jq -r '.spec.template.spec.containers[] | select(.name=="honua") | .image' "$dir/deployment.json")"
   assert_equal "$repository@$expected_digest" "$rendered"
   image_id="$(jq -r '[.items[] | select(.status.conditions[]? | select(.type=="Ready" and .status=="True")) | .status.containerStatuses[] | select(.name=="honua") | .imageID] | unique | if length == 1 then .[0] else error("ready pods do not have one imageID") end' "$dir/pods.json")"
-  marker="$(kubectl exec -n "$namespace" deployment/"$release-honua" -- printenv HONUA_RELEASE_ID)"
+  # Read the actual process environment from kind's node. The AOT image exposes
+  # the server executable only. Keep credentials out of the captured evidence.
+  read -r node container_id < <(jq -er '
+    first(.items[] | select(any(.status.conditions[]?; .type=="Ready" and .status=="True"))
+      | .spec.nodeName as $node | .status.containerStatuses[]
+      | select(.name=="honua" and .ready)
+      | [$node, (.containerID | select(startswith("containerd://")) | ltrimstr("containerd://"))])
+      | @tsv' "$dir/pods.json")
+  marker="$(docker exec "$node" crictl inspect -o json "$container_id" | jq -er '
+    [.info.runtimeSpec.process.env[] | select(startswith("HONUA_RELEASE_ID=")) | ltrimstr("HONUA_RELEASE_ID=")]
+    | if length == 1 then .[0] else error("expected one runtime release marker") end')"
   assert_equal "$expected_release" "$marker"
   marker_sha="$(printf '%s' "$marker" | sha256sum | awk '{print $1}')"
   seed_count="$(kubectl exec -n "$namespace" deployment/honua-postgis -- psql -U honua -d honua -Atc 'select count(*) from public.helm_rollback_seed')"
@@ -48,6 +71,23 @@ capture_phase() {
 }
 
 common=(-n "$namespace" --wait --timeout 10m --set image.repository="$repository" --set image.tag= --set image.pullPolicy=IfNotPresent)
+common+=(--set secret.create=false --set-string secret.name="$fixture_secret"
+  --set secret.env.ConnectionStrings__DefaultConnection=null --set secret.env.HONUA_ADMIN_PASSWORD=null
+  --set-string config.env.HONUA_REGISTER_TEST_INFRASTRUCTURE=true
+  --set-string config.env.HONUA_SKIP_MIGRATIONS=false)
+historical="$(historical_digest "$digest_a")"
+[[ "$historical" == "$(historical_digest "$digest_b")" ]] || {
+  echo "distinct-digest smoke requires both images to use the same key custody configuration" >&2
+  exit 1
+}
+if [[ "$historical" == true ]]; then
+  for store in RedshiftProvider SnowflakeProvider DatabricksProvider; do
+    common+=(--set-string "config.env.Experimental__Features__$store=false")
+  done
+fi
+# Stream credentials directly to Kubernetes. The receipts contain only the Secret name.
+python3 scripts/create-smoke-runtime-secret.py "$fixture_secret" "$namespace" honua "$historical" |
+  kubectl apply --server-side -f -
 helm install "$release" ./honua -f honua/ci-values/upgrade-base.yaml --set image.digest="$digest_a" "${common[@]}"
 kubectl exec -n "$namespace" deployment/honua-postgis -- psql -U honua -d honua -v ON_ERROR_STOP=1 -c \
   "create table public.helm_rollback_seed(id integer primary key, marker text not null); insert into public.helm_rollback_seed values (1, 'seeded-before-upgrade');"

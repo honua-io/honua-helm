@@ -5,10 +5,10 @@
 # strategy switch to RollingUpdate, the release-metadata change, and the
 # config/secret checksum-driven rollout.
 replicaCount: 1
-# Verified amd64 AOT image from server#4725 (9f2f16a); includes Disabled mode.
+# Linux amd64 JIT manifest from server 532565b, publisher run 44069870471.
 image:
   tag: ""
-  digest: "sha256:51a3fac496dc2e422646603f8675c7517dadad13b1263909fe73c65fd29b445d"
+  digest: "sha256:5634572e5374e653b5125a1a452eacd050ecfe69232da0dab515095d6974ec53"
   pullPolicy: IfNotPresent
 strategy:
   type: RollingUpdate
@@ -22,8 +22,6 @@ secret:
   env:
     ConnectionStrings__DefaultConnection: "Host=honua-postgis;Port=5432;Database=honua;Username=honua;Password=ci-password"
     HONUA_ADMIN_PASSWORD: "CiAdminPassword1!"
-    # The pinned server predates the PostgreSQL job store and still uses Redis.
-    ConnectionStrings__redis: "honua-redis:6379,password=ci-redis-password"
 
 # Exercise authenticated API calls through the Service with host validation on.
 config:
