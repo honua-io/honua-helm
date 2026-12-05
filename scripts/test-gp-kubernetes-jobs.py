@@ -9,6 +9,7 @@ literal secret references in the legacy mode), the
 render-time refusals, and the reference-aware preflight hook script.
 """
 import base64
+import json
 import math
 import runpy
 import os
@@ -140,6 +141,28 @@ assert set(worker_secret(on)) == {
     'ConnectionStrings__DefaultConnection'}, worker_secret(on)
 assert worker_config(on)['ASPNETCORE_ENVIRONMENT'] == 'Production'
 assert 'HONUA_ADMIN_PASSWORD' not in worker_config(on)
+
+# Run the smoke guard against the scoped Secret as rendered with its LocalStack credentials.
+smoke = helm('--set-string', 'secret.env.AWS_ACCESS_KEY_ID=test',
+             '--set-string', 'secret.env.AWS_SECRET_ACCESS_KEY=test',
+             '--set-string', 'secret.env.HONUA_ADMIN_PASSWORD=Server-only-password-42!',
+             '--set', 'geoprocessing.kubernetesJobs.workerSecretKeys={AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY}')
+smoke_secret = find(smoke, 'Secret', '-gp-worker-env')
+assert 'HONUA_ADMIN_PASSWORD' in find(smoke, 'Secret', '-honua-secret')['data']
+smoke_guard = ['jq', '-e', '-f', str(ROOT / 'scripts/gp-worker-smoke-secret.jq')]
+
+
+def smoke_accepts_secret(data):
+    result = subprocess.run(smoke_guard, input=json.dumps({'data': data}), text=True, capture_output=True)
+    assert result.returncode in (0, 1), result.stderr
+    return result.returncode == 0
+
+
+assert smoke_accepts_secret(smoke_secret['data']), 'smoke guard rejected the rendered worker Secret'
+assert not smoke_accepts_secret({**smoke_secret['data'], 'HONUA_ADMIN_PASSWORD': 'server-only'})
+assert not smoke_accepts_secret({**smoke_secret['data'], 'UNRELATED_SECRET': 'server-only'})
+for credential in smoke_secret['data']:
+    assert not smoke_accepts_secret({name: value for name, value in smoke_secret['data'].items() if name != credential})
 
 # Server-only credentials in config.env (honua-iac chart_config_env carries references) and
 # secret.env stay with the server; file storage and workerSecretKeys reach the worker.

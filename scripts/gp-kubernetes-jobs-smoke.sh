@@ -171,15 +171,14 @@ jq -e '.spec.backoffLimit == 0 and .spec.ttlSecondsAfterFinished == 600' "$evide
 jq -e '.metadata.labels["honua.io/workload-kind"] == "geoprocessing" and (.metadata.labels["honua.io/operation-id"] | length > 0)' \
   "$evidence/gp-job.json" >/dev/null || fail "GP Job lacks the operation labels"
 # The worker imports the scoped worker Secret and ConfigMap by name (honua-helm#110); no
-# credential value is written into the Job, and the worker Secret has no admin password.
+# credential value is written into the Job, and the worker Secret has only DB and LocalStack credentials.
 jq -e --arg worker "$fullname-gp-worker-env" \
   '[.spec.template.spec.containers[0].envFrom[]? | (.secretRef.name // empty)] == [$worker]
    and [.spec.template.spec.containers[0].envFrom[]? | (.configMapRef.name // empty)] == [$worker]
    and ([.spec.template.spec.containers[0].env[]? | select(.name | test("ConnectionStrings|PASSWORD"))] | length) == 0' \
   "$evidence/gp-job.json" >/dev/null || fail "GP Job does not import the scoped worker Secret and ConfigMap through envFrom"
 kubectl get secret "$fullname-gp-worker-env" -n "$namespace" -o json \
-  | jq -e '(.data | has("HONUA_ADMIN_PASSWORD") | not) and (.data | has("ConnectionStrings__DefaultConnection"))
-           and (.data | keys == ["ConnectionStrings__DefaultConnection"])' >/dev/null \
+  | jq -e -f "$(dirname "${BASH_SOURCE[0]}")/gp-worker-smoke-secret.jq" >/dev/null \
   || fail "the GP worker Secret is not scoped to the worker credentials"
 jq -r '[.spec.template.spec.containers[0].env[].name | select(startswith("HONUA_"))] | join(",")' "$evidence/gp-job.json" \
   | tee "$evidence/launch-variables.txt"
