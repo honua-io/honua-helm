@@ -74,11 +74,10 @@ def render_once():
         if document.get('kind') == 'Secret'
         and document['metadata']['name'] == 'honua-dev-honua-secret')
     admin = decode(app_secret, 'HONUA_ADMIN_PASSWORD')
-    master = decode(app_secret, 'Security__ConnectionEncryption__MasterKey')
     database = decode(app_secret, 'ConnectionStrings__DefaultConnection')
     assert admin.startswith('Aa1!') and len(admin) >= 16
     assert any(not character.isalnum() for character in admin)
-    assert len(master) >= 32 and master.isalnum()
+    assert 'Security__ConnectionEncryption__MasterKey' not in app_secret['data']
     postgis_secret = next(
         document for document in docs
         if document.get('kind') == 'Secret'
@@ -130,7 +129,7 @@ def render_once():
         if document.get('kind') in ('Secret',):
             continue
         rendered = yaml.safe_dump(document)
-        assert admin not in rendered and master not in rendered
+        assert admin not in rendered
         assert postgis_password not in rendered
     return admin
 
@@ -165,9 +164,10 @@ def main():
 
     production = helm(
         '-f', 'honua/values-dev.yaml',
+        '-f', 'honua/ci-values/managed-keys.yaml',
         '--set', 'config.env.ASPNETCORE_ENVIRONMENT=Production')
     assert production.returncode != 0
-    assert 'secret.generateCredentials cannot be used' in production.stderr
+    assert 'secret.generateCredentials requires Development or Test' in production.stderr
 
     both = helm(
         '-f', 'honua/values-dev.yaml',

@@ -161,7 +161,7 @@ jobs:
         env:
           HONUA_DB_CONNECTION: ${{ secrets.HONUA_DB_CONNECTION }}
           HONUA_ADMIN_PASSWORD: ${{ secrets.HONUA_ADMIN_PASSWORD }}
-          HONUA_MASTER_KEY: ${{ secrets.HONUA_MASTER_KEY }}
+          HONUA_MANAGED_KEYS_VALUES: ${{ vars.HONUA_MANAGED_KEYS_VALUES }}
           # Pass operator inputs through env so the Actions template engine does
           # not interpolate them into the shell body (script-injection safe).
           IMAGE_DIGEST: ${{ inputs.image_digest }}
@@ -171,6 +171,9 @@ jobs:
           RELEASE_DIGEST: ${{ inputs.release_digest }}
         run: |
           set -euo pipefail
+          : "${HONUA_MANAGED_KEYS_VALUES:?Set the validation environment managed custody and workload identity values}"
+          managed_keys_values="${RUNNER_TEMP}/honua-managed-keys.yaml"
+          printf '%s\n' "${HONUA_MANAGED_KEYS_VALUES}" > "${managed_keys_values}"
           digest_args=()
           [ -n "${IMAGE_DIGEST}" ] && digest_args+=(--image-digest "${IMAGE_DIGEST}")
           [ -n "${IMAGE_TAG}" ] && digest_args+=(--image-tag "${IMAGE_TAG}")
@@ -181,6 +184,7 @@ jobs:
           scripts/aks-smoke.sh \
             --release honua \
             --namespace honua \
+            --managed-keys-values "${managed_keys_values}" \
             --create-runtime-secret \
             --evidence-dir "evidence/aks-${{ github.run_id }}" \
             "${digest_args[@]}"

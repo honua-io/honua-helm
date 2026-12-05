@@ -34,27 +34,27 @@ helm upgrade --install honua ./honua \
 | Condition | Required values | Evidence |
 | --- | --- | --- |
 | Image identity | Exactly one of `image.tag` or `image.digest`; when `image.digest` is set, `image.pullPolicy` must be `IfNotPresent` or `Never` | `honua/values.schema.json`, `honua/templates/validations.yaml` |
-| Chart-managed Secret (`secret.create=true`, `secret.generateCredentials=false`) | `secret.env.HONUA_ADMIN_PASSWORD` at least 16 characters with uppercase, lowercase, digit, and special characters; `secret.env.Security__ConnectionEncryption__MasterKey` at least 32 characters long when `security.managedKeys.provider` is empty | `honua/templates/secret.yaml` |
-| Development credential generation (`secret.generateCredentials=true`) | Refused when `ASPNETCORE_ENVIRONMENT` is `Production`. Empty admin password, master key, and PostGIS password are generated into Secrets | `honua/templates/validations.yaml`, `honua/templates/secret.yaml` |
+| Chart-managed Secret (`secret.create=true`, `secret.generateCredentials=false`) | `secret.env.HONUA_ADMIN_PASSWORD` at least 16 characters with uppercase, lowercase, digit, and special characters | `honua/templates/secret.yaml` |
+| Development credential generation (`secret.generateCredentials=true`) | Requires `ASPNETCORE_ENVIRONMENT` set to `Development` or `Test`. Empty admin and PostGIS passwords are generated into Secrets | `honua/templates/validations.yaml`, `honua/templates/secret.yaml` |
 | Chart-managed Secret with external PostgreSQL (`postgresql.enabled=false` and `postgis.enabled=false`) | `secret.env.ConnectionStrings__DefaultConnection` | `honua/templates/secret.yaml` |
 | Chart-managed PostGIS (`postgis.enabled=true`) | `postgis.auth.username` and `postgis.auth.database`. Password may be empty only when `secret.generateCredentials=true`. Mutually exclusive with `postgresql.enabled` | `honua/templates/postgis.yaml` |
 | PostgreSQL subchart enabled (`postgresql.enabled=true`) | `postgresql.auth.username`, `postgresql.auth.password`, `postgresql.auth.database` | `honua/values.schema.json`, `honua/templates/secret.yaml` |
 | Existing Secret mode (`secret.create=false`) | `secret.name` or at least one `extraEnvFrom` source | `honua/values.schema.json`, `honua/templates/validations.yaml` |
-| External runtime environment source | `ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD` and, when `security.managedKeys.provider` is empty, `Security__ConnectionEncryption__MasterKey` | Runtime contract documented here; Kubernetes cannot validate external Secret keys at Helm render time |
+| External runtime environment source | `ConnectionStrings__DefaultConnection` and `HONUA_ADMIN_PASSWORD` | Runtime contract documented here; Kubernetes cannot validate external Secret keys at Helm render time |
+| Managed key custody outside Development and Test | A named service account and `security.managedKeys.provider`. AWS KMS requires distinct immutable key ARNs and workload permissions. Vault Transit requires an HTTPS origin, two Transit keys and projected JWT authentication settings | `honua/templates/_managed-keys.tpl` |
 | Removed chart-managed Redis (`redis.enabled=true`) | Fails render: Honua Server does not use Redis | `honua/templates/validations.yaml` |
 | Autoscaling (`autoscaling.enabled=true`) | `autoscaling.targetCPUUtilizationPercentage` or `autoscaling.targetMemoryUtilizationPercentage` greater than `0` | `honua/values.schema.json`, `honua/templates/hpa.yaml` |
 | Autoscaling (`autoscaling.enabled=true`) | `config.env.Deployment__Mode` must be `MultiNode` (not `SingleInstance`); MultiNode also requires a shared cloud `FileStorage:Provider` of `AwsS3` or `AzureBlob` (`Local` is rejected) | `honua/templates/validations.yaml` (chart-time); MultiNode runtime requirements enforced by Honua Server `ConfigurationValidationService` |
 | RollingUpdate (explicit, or chosen by the chart when `migrations.job.enabled`) | At least one of `strategy.rollingUpdate.maxSurge` or `strategy.rollingUpdate.maxUnavailable` must be non-zero | `honua/values.schema.json`, `honua/templates/validations.yaml` |
 | Migration Job (`migrations.job.enabled=true`) | No `HONUA_SKIP_MIGRATIONS` in `config.env`/`secret.env`/`extraEnv`; an external database connection (chart-managed PostgreSQL/PostGIS requires an explicit connection-string override); `migrations.job.activeDeadlineSeconds` >= 1. `HONUA_MIGRATE_ONLY` is rejected in user env whether or not the Job is enabled | `honua/values.schema.json`, `honua/templates/validations.yaml` |
 | Deploy target registration (`controlPlane.deployTarget.enabled=true`, the default) | `controlPlane.deployTarget.backend` must be `honua-gitops-kubernetes`; resolved `targetId`/`targetName`/`environment` must be non-empty | `honua/values.schema.json`, `honua/templates/validations.yaml` |
-| GP on Kubernetes Jobs (`geoprocessing.kubernetesJobs.enabled=true`) | In envFrom mode (`envFromServer=true`, Jobs in the release namespace; needs honua-server at or after `bebaada00`, server#5796), workers import a scoped `<fullname>-gp-worker-env` Secret and ConfigMap by default (`environmentScope=worker`, honua-helm#110). These carry no admin password, audit-chain key or other server-only credential. With an existing Secret, workers read `ConnectionStrings__DefaultConnection` and `Security__ConnectionEncryption__MasterKey` (plus `workerSecretKeys`) from it by key, so those keys must exist there. `environmentScope=server` imports the server's runtime Secret, ConfigMap and `extraEnvFrom` whole, as before #110. In legacy mode with a chart-managed Secret, the worker environment must contain `ConnectionStrings__DefaultConnection` and `Security__ConnectionEncryption__MasterKey`; with an existing Secret, the install NOTES warn instead. A literal worker credential (`workerEnv`, or legacy inheritance) must be an `aws:secretsmanager:` or `azure:keyvault:` reference unless `allowInlineWorkerSecrets=true`. `workload.index` must be `>= 2`. There must be no `KeyRingCertificatePath` in the worker environment. Reserved `HONUA_*` launch variables are rejected. | `honua/values.schema.json`, `honua/templates/validations.yaml`; the RBAC check runs at install time (`gp-rbac-check` hook) |
+| GP on Kubernetes Jobs (`geoprocessing.kubernetesJobs.enabled=true`) | In envFrom mode (`envFromServer=true`, Jobs in the release namespace; needs honua-server at or after `bebaada00`, server#5796), workers import a scoped `<fullname>-gp-worker-env` Secret and ConfigMap by default (`environmentScope=worker`, honua-helm#110). These carry no admin password, audit-chain key or other server-only credential. With an existing Secret, workers read `ConnectionStrings__DefaultConnection` (plus `workerSecretKeys`) from it by key, so those keys must exist there. `environmentScope=server` imports the server's runtime Secret, ConfigMap and `extraEnvFrom` whole, as before #110. In legacy mode with a chart-managed Secret, the worker environment must contain `ConnectionStrings__DefaultConnection`; with an existing Secret, the install NOTES warn instead. A literal worker credential (`workerEnv`, or legacy inheritance) must be an `aws:secretsmanager:` or `azure:keyvault:` reference unless `allowInlineWorkerSecrets=true`. `workload.index` must be `>= 2`. Production workers use AWS KMS with a named worker ServiceAccount and ring-key decrypt permission. Reserved `HONUA_*` launch variables are rejected. | `honua/values.schema.json`, `honua/templates/validations.yaml`; the RBAC check runs at install time (`gp-rbac-check` hook) |
 
 The PostgreSQL subchart is development-only. It does not include PostGIS, so
 production deployments must use an external PostGIS-enabled database and provide
 `ConnectionStrings__DefaultConnection` through a Kubernetes Secret or external
-environment source. The master-key requirements in the table cover chart
-compatibility with older server images. Use managed wrapping keys in production
-with a server image that supports managed key custody.
+environment source. Production requires managed wrapping keys and a compatible
+server image.
 
 When `secret.create=false`, the chart only verifies that `secret.name` or
 `extraEnvFrom` names a source. It cannot inspect external Secret or ConfigMap
@@ -93,10 +93,8 @@ instance. Keep the same keys when reinstalling or restoring.
 Remove the legacy master-key and key-ring certificate settings from all
 `config.env`, `secret.env`, `extraEnv`, worker overrides and external
 `envFrom` resources. The chart cannot inspect external Secrets and ConfigMaps
-at render time. The chart skips the development master-key generation and
-preflight checks for managed custody. The application's credential access
-under the installed service account must still be exercised before promoting
-the deployment.
+at render time. Verify that the installed service account can access the
+configured keys before promoting the deployment.
 
 The Deployment and migration Job use the following named workload account. On
 first install, the migration hook runs before Helm creates the chart's

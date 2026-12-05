@@ -123,9 +123,6 @@ semantics.
 {{- $workerEnv := include "honua.gpJobs.workerEnv" . | fromJson }}
 {{- $missing := list }}
 {{- $requiredCredentials := list "ConnectionStrings__DefaultConnection" }}
-{{- if not (include "honua.managedKeysProvider" .) }}
-{{- $requiredCredentials = append $requiredCredentials "Security__ConnectionEncryption__MasterKey" }}
-{{- end }}
 {{- range $required := $requiredCredentials }}
 {{- if and (ne (include "honua.gpJobs.envFromMode" $) "true") (not (hasKey $workerEnv $required)) }}{{ $missing = append $missing $required }}{{ end }}
 {{- end }}
@@ -136,7 +133,7 @@ Geoprocessing on Kubernetes Jobs is enabled: async GP runs as Jobs in namespace
 Workers import {{ join ", " (include "honua.gpJobs.envFromSources" (dict "kind" "secretRef" "context" .) | fromJsonArray) | default "no Secret" }} and {{ join ", " (include "honua.gpJobs.envFromSources" (dict "kind" "configMapRef" "context" .) | fromJsonArray) | default "no ConfigMap" }}
 through envFrom. This needs a honua-server image at or after bebaada00
 (server#5796); an older server ignores ControlPlane__Kubernetes__DefaultEnvFrom*
-and its workers start without database or master-key settings.
+and its workers start without their database settings.
 {{- if eq (include "honua.gpJobs.scoped" .) "true" }}
 The worker environment is scoped (environmentScope=worker, honua-helm#110): the
 admin password, audit-chain key and other server-only credentials are withheld.

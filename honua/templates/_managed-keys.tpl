@@ -27,13 +27,19 @@
 {{- define "honua.validateManagedKeyEnvName" -}}
 {{- $name := lower (replace ":" "__" .) -}}
 {{- if or (eq $name "security__connectionencryption__masterkey") (eq $name "honua_connection_encryption_master_key") (regexMatch "^operations__secretchannel__(keyringprovider|keyringcertificate.*|awskms.*|vault.*)$" $name) -}}
-{{- fail (printf "Remove %s from environment overrides when security.managedKeys.provider is enabled." .) -}}
+{{- fail (printf "Remove %s from environment overrides. Configure managed key custody through security.managedKeys." .) -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "honua.validateManagedKeys" -}}
 {{- $provider := include "honua.managedKeysProvider" . -}}
+{{- if and (not $provider) (ne (include "honua.isLocalEnvironment" .) "true") -}}
+{{- fail "security.managedKeys.provider is required outside Development and Test. Set it to AwsKms or VaultTransit." -}}
+{{- end -}}
 {{- if $provider -}}
+{{- if not (has $provider (list "AwsKms" "VaultTransit")) -}}
+{{- fail "security.managedKeys.provider must be AwsKms or VaultTransit." -}}
+{{- end -}}
 {{- $keys := .Values.security.managedKeys -}}
 {{- if or (not .Values.serviceAccount.name) (eq .Values.serviceAccount.name "default") -}}
 {{- fail "security.managedKeys requires a named workload serviceAccount." -}}
@@ -62,17 +68,20 @@
 {{- fail "security.managedKeys.vault requires two distinct Transit keys and a JWT audience." -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
 {{- $gp := include "honua.gpJobs.values" . | fromJson -}}
-{{- range $source := list .Values.config.env .Values.secret.env (get $gp "workerEnv" | default dict) -}}
+{{- range $source := list .Values.config.env .Values.secret.env -}}
 {{- range $name, $value := $source -}}
 {{- if $value -}}{{- include "honua.validateManagedKeyEnvName" $name -}}{{- end -}}
 {{- end -}}
+{{- end -}}
+{{- range $name, $_ := (get $gp "workerEnv" | default dict) -}}
+{{- include "honua.validateManagedKeyEnvName" $name -}}
 {{- end -}}
 {{- range .Values.extraEnv -}}
 {{- include "honua.validateManagedKeyEnvName" .name -}}
 {{- end -}}
 {{- range (include "honua.gpJobs.workerSecretKeys" . | fromJsonArray) -}}
 {{- include "honua.validateManagedKeyEnvName" . -}}
-{{- end -}}
 {{- end -}}
 {{- end -}}

@@ -20,6 +20,7 @@ import tempfile
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+KEYS = 'honua/ci-values/managed-keys.yaml'
 GP_VALUES = 'honua/ci-values/gp-kubernetes-jobs.yaml'
 PREFIX = 'ControlPlane__ExecutionWorkloads__2__'
 
@@ -115,7 +116,12 @@ assert config['ControlPlane__Kubernetes__DefaultEnvFromSecrets__0'] == 'honua-ho
 assert config['ControlPlane__Kubernetes__DefaultEnvFromConfigMaps__0'] == 'honua-honua-gp-worker-env'
 assert 'ControlPlane__Kubernetes__DefaultEnvFromSecrets__1' not in config
 entries = workload_entries(on)
-assert entries == {'k8s.node_selector': 'kubernetes.io/arch=amd64', 'env.Licensing__Mode': 'Disabled'}, entries
+assert entries == {
+    'k8s.node_selector': 'kubernetes.io/arch=amd64',
+    'env.Licensing__Mode': 'Disabled',
+    'env.Operations__SecretChannel__KeyRingProvider': 'AwsKms',
+    'env.Operations__SecretChannel__AwsKmsKeyArn': 'arn:aws:kms:us-west-2:123456789012:key/11111111-1111-1111-1111-111111111111',
+}, entries
 
 
 def worker_secret(manifests):
@@ -127,11 +133,10 @@ def worker_config(manifests):
     return find(manifests, 'ConfigMap', '-gp-worker-env').get('data') or {}
 
 
-# The scoped worker Secret keeps the database, master key and key ring, never the
+# The scoped worker Secret keeps the database and excludes the
 # admin password; the worker ConfigMap drops the listener and the control-plane settings.
 assert set(worker_secret(on)) == {
-    'ConnectionStrings__DefaultConnection',
-    'Security__ConnectionEncryption__MasterKey', 'Operations__SecretChannel__KeyRingCertificatePkcs12'}, worker_secret(on)
+    'ConnectionStrings__DefaultConnection'}, worker_secret(on)
 assert worker_config(on)['ASPNETCORE_ENVIRONMENT'] == 'Production'
 assert 'HONUA_ADMIN_PASSWORD' not in worker_config(on)
 
@@ -157,13 +162,13 @@ assert scoped_secret['FileStorage__AwsS3__SecretAccessKey'] == 's3-secret'
 assert scoped_secret['Custom__WorkerToken'] == 'custom'
 assert 'Monitoring__Smtp__Password' not in scoped_secret and 'HONUA_ADMIN_PASSWORD' not in scoped_secret
 
-# An env:<NAME> reference in a worker credential forwards its target too (the kind smoke's key ring).
+# An env:<NAME> reference in a worker credential forwards its target too.
 env_ref = worker_secret(helm(
-    '--set-string', 'config.env.Operations__SecretChannel__KeyRingCertificatePkcs12=env:GP_KEYRING_PFX',
-    '--set-string', 'secret.env.GP_KEYRING_PFX=cGZ4',
+    '--set-string', 'config.env.FileStorage__AwsS3__SecretAccessKey=env:GP_STORAGE_KEY',
+    '--set-string', 'secret.env.GP_STORAGE_KEY=storage-secret',
     '--set-string', 'secret.env.Monitoring__Smtp__Password=env:SMTP_PW',
     '--set-string', 'secret.env.SMTP_PW=smtp'))
-assert env_ref['GP_KEYRING_PFX'] == 'cGZ4' and 'SMTP_PW' not in env_ref
+assert env_ref['GP_STORAGE_KEY'] == 'storage-secret' and 'SMTP_PW' not in env_ref
 
 # The chart-managed Secret may hold plain credentials: workers read the scoped copy through envFrom,
 # including the chart-derived connection strings.
@@ -216,8 +221,8 @@ assert 'ControlPlane__Kubernetes__DefaultEnvFromSecrets__0' not in find(legacy, 
 entries = workload_entries(legacy)
 assert entries['k8s.node_selector'] == 'kubernetes.io/arch=amd64'
 assert entries['env.ConnectionStrings__DefaultConnection'].startswith('aws:secretsmanager:')
-assert entries['env.Security__ConnectionEncryption__MasterKey'].startswith('aws:secretsmanager:')
-assert entries['env.Operations__SecretChannel__KeyRingCertificatePkcs12'].startswith('aws:secretsmanager:')
+assert entries['env.Operations__SecretChannel__AwsKmsKeyArn'].startswith('arn:aws:kms:')
+assert 'env.Operations__SecretChannel__AwsKmsConnectionKeyArn' not in entries
 assert entries['env.Licensing__Mode'] == 'Disabled'
 assert entries['env.ASPNETCORE_ENVIRONMENT'] == 'Production'
 assert 'env.HONUA_ADMIN_PASSWORD' not in entries, 'a plain admin password must not reach the Job spec'
@@ -307,8 +312,9 @@ assert not [item for item in byo if item['kind'] in ('Role', 'RoleBinding')]
 assert find(byo, 'ConfigMap', '-gp-kubernetes-jobs')['data'][
     'ControlPlane__Kubernetes__DefaultServiceAccount'] == 'platform-gp'
 assert find(byo, 'Job', '-gp-rbac-check'), 'the RBAC check still verifies a platform-provided binding'
-assert 'serviceAccount.name is required' in helm(
-    '--set', 'geoprocessing.kubernetesJobs.serviceAccount.create=false', succeeds=False)
+assert 'named geoprocessing.kubernetesJobs.serviceAccount' in helm(
+    '--set', 'geoprocessing.kubernetesJobs.serviceAccount.create=false',
+    '--set-string', 'geoprocessing.kubernetesJobs.serviceAccount.name=', succeeds=False)
 
 # --- Worker environment overrides.
 custom = workload_entries(helm(
@@ -324,10 +330,11 @@ assert 'env.Deployment__Mode' not in legacy_custom, 'in legacy mode an empty val
 no_inherit = helm(
     '--set', 'geoprocessing.kubernetesJobs.inheritServerEnvironment=false',
     '--set-string', 'geoprocessing.kubernetesJobs.workerEnv.ConnectionStrings__DefaultConnection=azure:keyvault:kv/db',
-    '--set-string', 'geoprocessing.kubernetesJobs.workerEnv.Security__ConnectionEncryption__MasterKey=azure:keyvault:kv/mk')
+    '--set-string', 'geoprocessing.kubernetesJobs.workerEnv.FileStorage__AwsS3__SecretAccessKey=azure:keyvault:kv/storage')
 assert set(workload_entries(no_inherit)) == {
     'k8s.node_selector', 'env.ConnectionStrings__DefaultConnection',
-    'env.Security__ConnectionEncryption__MasterKey'}
+    'env.FileStorage__AwsS3__SecretAccessKey', 'env.Operations__SecretChannel__KeyRingProvider',
+    'env.Operations__SecretChannel__AwsKmsKeyArn'}
 
 # --- Refusals.
 plain = helm('--set-string', 'geoprocessing.kubernetesJobs.workerEnv.ConnectionStrings__DefaultConnection=Host=db;Password=x',
@@ -341,11 +348,9 @@ assert 'GP Job workers need ConnectionStrings__DefaultConnection' in helm(
     '--set', 'geoprocessing.kubernetesJobs.enabled=true', '--set', 'geoprocessing.kubernetesJobs.envFromServer=false',
     values='honua/ci-values/base.yaml', succeeds=False)
 for mode in ((), ('--set', 'geoprocessing.kubernetesJobs.envFromServer=false',)):
-    assert 'cannot mount files' in helm(
+    assert 'Configure managed key custody through security.managedKeys' in helm(
         *mode, '--set-string', 'config.env.Operations__SecretChannel__KeyRingCertificatePath=/etc/honua/keyring.pfx',
         succeeds=False)
-    helm(*mode, '--set-string', 'config.env.Operations__SecretChannel__KeyRingCertificatePath=/etc/honua/keyring.pfx',
-         '--set-string', 'geoprocessing.kubernetesJobs.workerEnv.Operations__SecretChannel__KeyRingCertificatePath=')
 assert 'index' in helm('--set', 'geoprocessing.kubernetesJobs.workload.index=1', succeeds=False)
 assert 'namespace' in helm('--set', 'geoprocessing.kubernetesJobs.namespace=Bad_NS', succeeds=False)
 assert 'nodeSelector' in helm('--set-string', 'geoprocessing.kubernetesJobs.nodeSelector.pool=a\\,b',
@@ -357,7 +362,8 @@ harness_args = ('--set', 'secret.create=false', '--set-string', 'secret.name=hon
                 '--set-string', 'fullnameOverride=honua', '--set', 'preflight.enabled=false',
                 '--set-string', 'config.env.ControlPlane__Kubernetes__DefaultNamespace=honua-cert',
                 '--set-string', 'config.env.ControlPlane__Kubernetes__DefaultServiceAccount=honua-gp-job',
-                '--set-string', 'config.env.Operations__SecretChannel__KeyRingCertificatePkcs12=aws:secretsmanager:arn:kr',
+                '-f', KEYS,
+                '--set-string', 'geoprocessing.kubernetesJobs.serviceAccount.name=honua-gp-job',
                 '--set', 'geoprocessing.kubernetesJobs.enabled=true',
                 '--set-string', 'geoprocessing.kubernetesJobs.image.repository=ghcr.io/honua-io/honua-server',
                 '--set-string', 'geoprocessing.kubernetesJobs.image.digest=' + digest)
@@ -369,26 +375,24 @@ harness_sa = find(harness, 'ServiceAccount', '-gp-job')
 assert harness_sa['metadata']['name'] == 'honua-gp-job' and 'annotations' not in harness_sa['metadata']
 assert find(harness, 'RoleBinding', '-gp-kubernetes-jobs')['metadata']['namespace'] == 'honua-cert'
 # Scoped (default): the existing Secret is not imported whole; the worker takes the database
-# and master key from it by key, and the scoped chart_config_env ConfigMap by name.
+# from it by key, and the scoped chart_config_env ConfigMap by name.
 assert 'ControlPlane__Kubernetes__DefaultEnvFromSecrets__0' not in harness_config
 assert harness_config['ControlPlane__Kubernetes__DefaultEnvFromConfigMaps__0'] == 'honua-gp-worker-env'
 harness_entries = workload_entries(harness)
 assert harness_entries == {
     'env.Licensing__Mode': 'Disabled',
     'k8s.env.ConnectionStrings__DefaultConnection.secretKeyRef': 'honua-runtime:ConnectionStrings__DefaultConnection',
-    'k8s.env.Security__ConnectionEncryption__MasterKey.secretKeyRef':
-        'honua-runtime:Security__ConnectionEncryption__MasterKey',
+    'env.Operations__SecretChannel__KeyRingProvider': 'AwsKms',
+    'env.Operations__SecretChannel__AwsKmsKeyArn': 'arn:aws:kms:us-west-2:123456789012:key/11111111-1111-1111-1111-111111111111',
 }, harness_entries
-assert worker_config(harness)['Operations__SecretChannel__KeyRingCertificatePkcs12'] == 'aws:secretsmanager:arn:kr'
+assert 'Operations__SecretChannel__AwsKmsConnectionKeyArn' not in worker_config(harness)
 assert not find(harness, 'Secret', '-gp-worker-env')
 # A key the worker already has (config.env reference or workerEnv literal) is not also referenced.
 harness_overlap = workload_entries(helm(
     *harness_args, '--set-string', 'config.env.ConnectionStrings__DefaultConnection=aws:secretsmanager:arn:db',
-    '--set-string', 'geoprocessing.kubernetesJobs.workerEnv.Security__ConnectionEncryption__MasterKey=aws:secretsmanager:arn:mk',
     '--set', 'geoprocessing.kubernetesJobs.workerSecretKeys[0]=FileStorage__AwsS3__SecretAccessKey',
     values=None, namespace='honua-cert'))
 assert 'k8s.env.ConnectionStrings__DefaultConnection.secretKeyRef' not in harness_overlap
-assert 'k8s.env.Security__ConnectionEncryption__MasterKey.secretKeyRef' not in harness_overlap
 assert harness_overlap['k8s.env.FileStorage__AwsS3__SecretAccessKey.secretKeyRef'] == \
     'honua-runtime:FileStorage__AwsS3__SecretAccessKey'
 # environmentScope=server: the existing Secret and the chart_config_env ConfigMap reach every worker by name.
@@ -397,7 +401,8 @@ harness_full = helm(*harness_args, '--set', 'geoprocessing.kubernetesJobs.enviro
 harness_full_config = find(harness_full, 'ConfigMap', '-gp-kubernetes-jobs')['data']
 assert harness_full_config['ControlPlane__Kubernetes__DefaultEnvFromSecrets__0'] == 'honua-runtime'
 assert harness_full_config['ControlPlane__Kubernetes__DefaultEnvFromConfigMaps__0'] == 'honua-config'
-assert set(workload_entries(harness_full)) == {'env.Licensing__Mode'}
+assert set(workload_entries(harness_full)) == {'env.Licensing__Mode', 'env.Operations__SecretChannel__KeyRingProvider',
+    'env.Operations__SecretChannel__AwsKmsKeyArn'}
 # Explicit values still win over chart_config_env.
 assert find(helm(*harness_args, '--set-string', 'geoprocessing.kubernetesJobs.serviceAccount.name=other',
                  values=None, namespace='honua-cert'), 'ServiceAccount', 'other')
@@ -427,7 +432,6 @@ if sh:
             'HONUA_PREFLIGHT_DATABASE_CHECK': 'true', 'HONUA_IMAGE_REFERENCE': 'test',
             'ConnectionStrings__DefaultConnection': 'aws:secretsmanager:arn:db',
             'HONUA_ADMIN_PASSWORD': 'aws:secretsmanager:arn:admin',
-            'Security__ConnectionEncryption__MasterKey': 'aws:secretsmanager:arn:master-key-reference',
         }
         env.update(overrides)
         with tempfile.TemporaryDirectory() as scratch:

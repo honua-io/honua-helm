@@ -12,3 +12,7 @@ migrations:
 extraEnv:
   - name: HONUA_APPROVE_CONTRACT_MIGRATIONS
     value: ci-nonce
+
+config:
+  env:
+    ASPNETCORE_ENVIRONMENT: "Test"

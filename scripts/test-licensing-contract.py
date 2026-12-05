@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def render(*args, succeeds=True):
     result = subprocess.run(
-        ['helm', 'template', 'honua', './honua', '-f', 'honua/ci-values/base.yaml', *args],
+        ['helm', 'template', 'honua', './honua', '-f', 'honua/ci-values/base.yaml', '-f', 'honua/ci-values/managed-keys.yaml', *args],
         cwd=ROOT, text=True, capture_output=True,
     )
     if not succeeds:

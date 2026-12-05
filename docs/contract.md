@@ -238,8 +238,6 @@ The preflight Job validates:
 - `ConnectionStrings__DefaultConnection` is present.
 - `HONUA_ADMIN_PASSWORD` is present, at least 16 characters long, and includes
   uppercase, lowercase, digit, and special characters.
-- `Security__ConnectionEncryption__MasterKey` is present and at least 32
-  characters long.
 - The PostgreSQL host and port parsed from the connection string accept TCP
   connections. During the initial install only, this reachability check is
   skipped when the chart auto-generates the connection string for its own

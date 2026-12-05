@@ -2,10 +2,8 @@
 # kind smoke for geoprocessing on Kubernetes Jobs (honua-helm#77).
 #
 # Installs the chart with geoprocessing.kubernetesJobs enabled against an
-# existing cluster (kind in CI) with PostGIS and Redis already running in the
-# namespace (the pinned server predates the PostgreSQL job store, so its
-# workers still report through Redis and receive ConnectionStrings__redis as
-# an extra worker secret key), then proves:
+# existing cluster (kind in CI) with PostGIS and starts a disposable LocalStack
+# service to exercise the production KMS provider. It then proves:
 #   1. the post-install RBAC check passes as the server's service account;
 #   2. the server's service account can do exactly what the backend needs in
 #      the namespace, and nothing it does not (Secrets, other namespaces);
@@ -49,36 +47,52 @@ mkdir -p "$evidence"
 fail() { echo "gp smoke failed: $*" >&2; exit 1; }
 can() { kubectl auth can-i "$@" --as "$server_sa" 2>/dev/null || true; }
 
-# Production secret-channel encryption requires a private certificate. Generate a
-# disposable key outside the evidence directory and transport it via the runtime
-# Secret (never command-line literal values or captured manifests).
-keyring_dir="$(mktemp -d)"
-chmod 700 "$keyring_dir"
 forward=""
 cleanup() {
   [ -z "$forward" ] || kill "$forward" 2>/dev/null || true
-  rm -rf "$keyring_dir"
 }
 trap cleanup EXIT
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=gp-smoke' \
-  -keyout "$keyring_dir/key.pem" -out "$keyring_dir/cert.pem" 2>/dev/null
-openssl pkcs12 -export -passout pass: -inkey "$keyring_dir/key.pem" \
-  -in "$keyring_dir/cert.pem" -out "$keyring_dir/keyring.pfx"
-base64 -w0 "$keyring_dir/keyring.pfx" > "$keyring_dir/keyring.b64"
+
+# Only the kind cluster uses LocalStack and its inert test credentials.
+kms=honua-smoke-kms
+kubectl create deployment "$kms" -n "$namespace" --image=localstack/localstack:3.6.0
+kubectl set env -n "$namespace" "deployment/$kms" SERVICES=kms
+kubectl expose deployment "$kms" -n "$namespace" --port 4566
+kubectl rollout status -n "$namespace" "deployment/$kms" --timeout=120s
+
+kms_cli() { kubectl exec -n "$namespace" "deployment/$kms" -- awslocal kms "$@"; }
+for _ in $(seq 1 30); do
+  if kms_cli list-keys >/dev/null 2>&1; then break; fi
+  sleep 2
+done
+ring_arn="$(kms_cli create-key --query KeyMetadata.Arn --output text)"
+connection_arn="$(kms_cli create-key --query KeyMetadata.Arn --output text)"
+connection="Host=honua-postgis;Port=5432;Database=honua;Username=honua;Password=ci-password"
 
 helm install "$release" ./honua -n "$namespace" --wait --timeout 10m \
-  -f honua/ci-values/upgrade-base.yaml \
+  -f honua/ci-values/base.yaml \
   --set image.repository="$repository" --set image.tag= --set image.digest="$digest" \
   --set image.pullPolicy=IfNotPresent \
   --set geoprocessing.kubernetesJobs.enabled=true \
-  --set 'geoprocessing.kubernetesJobs.workerSecretKeys={ConnectionStrings__redis}' \
+  --set-string config.env.ASPNETCORE_ENVIRONMENT=Production \
+  --set-string serviceAccount.name="$fullname" \
+  --set-string geoprocessing.kubernetesJobs.serviceAccount.name="$fullname-gp-job" \
+  --set-string security.managedKeys.provider=AwsKms \
+  --set-string security.managedKeys.aws.keyRingKeyArn="$ring_arn" \
+  --set-string security.managedKeys.aws.connectionKeyArn="$connection_arn" \
+  --set-string secret.env.ConnectionStrings__DefaultConnection="$connection" \
+  --set-string secret.env.AWS_ACCESS_KEY_ID=test \
+  --set-string secret.env.AWS_SECRET_ACCESS_KEY=test \
+  --set 'geoprocessing.kubernetesJobs.workerSecretKeys={AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY}' \
+  --set-string config.env.AWS_REGION=us-east-1 \
+  --set-string config.env.AWS_ENDPOINT_URL_KMS="http://$kms:4566" \
+  --set-string geoprocessing.kubernetesJobs.workerEnv.AWS_REGION=us-east-1 \
+  --set-string geoprocessing.kubernetesJobs.workerEnv.AWS_ENDPOINT_URL_KMS="http://$kms:4566" \
   --set-string config.env.Public__BaseUrl="http://$fullname" \
   --set geoprocessing.kubernetesJobs.workload.runtimeProfile="$runtime_profile" \
   --set geoprocessing.kubernetesJobs.image.repository="$worker_repository" \
   --set geoprocessing.kubernetesJobs.image.tag="$worker_tag" \
   --set geoprocessing.kubernetesJobs.image.digest="$worker_digest" \
-  --set-string config.env.Operations__SecretChannel__KeyRingCertificatePkcs12=env:GP_SMOKE_KEYRING_PFX \
-  --set-file secret.env.GP_SMOKE_KEYRING_PFX="$keyring_dir/keyring.b64" \
   --set geoprocessing.kubernetesJobs.admissionPolicy.enabled=true \
   --set geoprocessing.kubernetesJobs.ttlSecondsAfterFinished=600 | tee "$evidence/helm-install.txt"
 
@@ -161,11 +175,11 @@ jq -e '.metadata.labels["honua.io/workload-kind"] == "geoprocessing" and (.metad
 jq -e --arg worker "$fullname-gp-worker-env" \
   '[.spec.template.spec.containers[0].envFrom[]? | (.secretRef.name // empty)] == [$worker]
    and [.spec.template.spec.containers[0].envFrom[]? | (.configMapRef.name // empty)] == [$worker]
-   and ([.spec.template.spec.containers[0].env[]? | select(.name | test("ConnectionStrings|MasterKey|PASSWORD"))] | length) == 0' \
+   and ([.spec.template.spec.containers[0].env[]? | select(.name | test("ConnectionStrings|PASSWORD"))] | length) == 0' \
   "$evidence/gp-job.json" >/dev/null || fail "GP Job does not import the scoped worker Secret and ConfigMap through envFrom"
 kubectl get secret "$fullname-gp-worker-env" -n "$namespace" -o json \
   | jq -e '(.data | has("HONUA_ADMIN_PASSWORD") | not) and (.data | has("ConnectionStrings__DefaultConnection"))
-           and (.data | has("GP_SMOKE_KEYRING_PFX"))' >/dev/null \
+           and (.data | keys == ["ConnectionStrings__DefaultConnection"])' >/dev/null \
   || fail "the GP worker Secret is not scoped to the worker credentials"
 jq -r '[.spec.template.spec.containers[0].env[].name | select(startswith("HONUA_"))] | join(",")' "$evidence/gp-job.json" \
   | tee "$evidence/launch-variables.txt"

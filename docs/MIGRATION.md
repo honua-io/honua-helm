@@ -60,7 +60,8 @@ Required runtime environment keys:
 - `ConnectionStrings__DefaultConnection`
 - `HONUA_ADMIN_PASSWORD` with at least 16 characters, including uppercase,
   lowercase, digit, and special characters
-- `Security__ConnectionEncryption__MasterKey` with at least 32 characters
+- A managed key provider with distinct retained keys for the ring and saved connections.
+  See [Managed wrapping keys](values-contract.md#managed-wrapping-keys).
 
 For chart-managed secrets, Helm validates required runtime keys through
 template guards during rendering. For existing-secret mode, Helm validates that
@@ -194,9 +195,9 @@ helm dependency build honua
 
 helm lint honua -f honua/ci-values/base.yaml
 helm lint honua -f honua/values-dev.yaml
-helm lint honua -f honua/values-stage.yaml
+helm lint honua -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml
 # values-prod.yaml clears image.tag to force an explicit pin; supply one (or --set image.digest=...) to lint/template it.
-helm lint honua -f honua/values-prod.yaml --set image.tag=v0.0.0-aot
+helm lint honua -f honua/values-prod.yaml -f honua/ci-values/managed-keys.yaml --set image.tag=v0.0.0-aot
 
 helm template honua ./honua -f honua/ci-values/base.yaml
 helm template honua ./honua -f honua/ci-values/digest.yaml
@@ -204,9 +205,9 @@ helm template honua ./honua -f honua/ci-values/rolling-update.yaml
 helm template honua ./honua -f honua/ci-values/postgresql.yaml
 helm template honua ./honua --is-upgrade -f honua/ci-values/postgresql.yaml
 helm template honua-dev ./honua -f honua/values-dev.yaml
-helm template honua-stage ./honua -f honua/values-stage.yaml
-helm template honua-prod ./honua -f honua/values-prod.yaml --set image.tag=v0.0.0-aot
-helm template honua-stage ./honua -f honua/values-stage.yaml --is-upgrade
+helm template honua-stage ./honua -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml
+helm template honua-prod ./honua -f honua/values-prod.yaml -f honua/ci-values/managed-keys.yaml --set image.tag=v0.0.0-aot
+helm template honua-stage ./honua -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml --is-upgrade
 ```
 
 These commands prove the chart contract renders and the staged install/upgrade
@@ -225,7 +226,7 @@ revision 1, and captures Helm history, NOTES, release-info ConfigMap output,
 events, and pod state as evidence.
 
 The historical ticket #2 install/upgrade smoke also requires a Kubernetes
-cluster. For a disposable local API-acceptance smoke, use k3d:
+cluster. The following disposable k3d exercise checks Kubernetes API acceptance with render fixture ARNs. A runtime smoke requires a reachable database and matching managed keys and workload identity.
 
 ```bash
 cluster="honua-helm-smoke"
@@ -235,11 +236,10 @@ k3d cluster create "$cluster" --agents 0 --wait --timeout 180s
 kubectl create namespace "$namespace"
 kubectl -n "$namespace" create secret generic honua-stage-runtime \
   --from-literal=ConnectionStrings__DefaultConnection='Host=postgis.internal;Database=honua;Username=honua;Password=smoke' \
-  --from-literal=HONUA_ADMIN_PASSWORD='SmokeAdminPassword1!' \
-  --from-literal=Security__ConnectionEncryption__MasterKey='smoke-connection-encryption-master-key-0001'
+  --from-literal=HONUA_ADMIN_PASSWORD='SmokeAdminPassword1!'
 
-helm upgrade --install honua-stage ./honua -n "$namespace" -f honua/values-stage.yaml --wait=false --timeout 2m
-helm upgrade --install honua-stage ./honua -n "$namespace" -f honua/values-stage.yaml --set podLabels.smokeRun=upgrade --wait=false --timeout 2m
+helm upgrade --install honua-stage ./honua -n "$namespace" -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml --wait=false --timeout 2m
+helm upgrade --install honua-stage ./honua -n "$namespace" -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml --set podLabels.smokeRun=upgrade --wait=false --timeout 2m
 helm status honua-stage -n "$namespace"
 kubectl get deployment,service,ingress,hpa -n "$namespace"
 

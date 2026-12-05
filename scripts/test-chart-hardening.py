@@ -17,12 +17,17 @@ BASE = 'honua/ci-values/base.yaml'
 STAGE = 'honua/values-stage.yaml'
 PROD = 'honua/values-prod.yaml'
 GP = 'honua/ci-values/gp-kubernetes-jobs.yaml'
+KEYS = 'honua/ci-values/managed-keys.yaml'
 PROD_PIN = ('--set', 'image.tag=v0.0.0-aot')
+
+
+def value_arguments(values):
+    return ['-f', values, '-f', KEYS] if values in (STAGE, PROD) else ['-f', values]
 
 
 def render(values, *args):
     result = subprocess.run(
-        ['helm', 'template', 'honua', './honua', '-n', 'honua', '-f', values, *args],
+        ['helm', 'template', 'honua', './honua', '-n', 'honua', *value_arguments(values), *args],
         cwd=ROOT, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
     return [item for item in yaml.safe_load_all(result.stdout) if item]
@@ -30,7 +35,7 @@ def render(values, *args):
 
 def refused(values, *args):
     result = subprocess.run(
-        ['helm', 'template', 'honua', './honua', '-n', 'honua', '-f', values, *args],
+        ['helm', 'template', 'honua', './honua', '-n', 'honua', *value_arguments(values), *args],
         cwd=ROOT, text=True, capture_output=True)
     assert result.returncode != 0, 'invalid configuration rendered successfully'
     return result.stderr
@@ -199,7 +204,7 @@ def check_managed_wrapping_keys():
     ring = key_prefix + '11111111-1111-1111-1111-111111111111'
     connections = key_prefix + '22222222-2222-2222-2222-222222222222'
     common = [
-        'secret.env.Security__ConnectionEncryption__MasterKey=',
+        'config.env.ASPNETCORE_ENVIRONMENT=Production',
         'serviceAccount.name=honua-workload',
         'serviceAccount.create=false',
         'migrations.job.enabled=true',
@@ -209,6 +214,22 @@ def check_managed_wrapping_keys():
         'security.managedKeys.aws.keyRingKeyArn=' + ring,
         'security.managedKeys.aws.connectionKeyArn=' + connections,
     ]
+    for environment_name in ('Production', 'Staging'):
+        error = refused(BASE, '--set', 'config.env.ASPNETCORE_ENVIRONMENT=' + environment_name)
+        assert 'security.managedKeys.provider is required' in error, error
+    render(BASE, '--set', 'config.env.ASPNETCORE_ENVIRONMENT=Development')
+    render(BASE, '--set', 'config.env.ASPNETCORE_ENVIRONMENT=Test')
+    error = refused(BASE, '--set', 'config.env.DOTNET_ENVIRONMENT=Production')
+    assert 'security.managedKeys.provider is required' in error, error
+    for setting in (
+        'secret.env.Security__ConnectionEncryption__MasterKey=retired',
+        'config.env.Operations__SecretChannel__KeyRingCertificatePath=/old.pfx',
+        'extraEnv[0].name=Operations__SecretChannel__AwsKmsKeyArn',
+        'geoprocessing.kubernetesJobs.workerSecretKeys[0]=Operations__SecretChannel__KeyRingCertificatePkcs12',
+    ):
+        error = refused(BASE, *args(common + aws_settings + [setting]))
+        assert 'Configure managed key custody through security.managedKeys' in error, error
+
     aws = render(BASE, *args(common + aws_settings))
     for pod in (pod_of(aws, 'Deployment'), pod_of(aws, 'Job', 'migrate')):
         assert pod['serviceAccountName'] == 'honua-workload'
@@ -226,7 +247,6 @@ def check_managed_wrapping_keys():
 
     gp_settings = [
         'migrations.job.enabled=false',
-        'secret.env.Operations__SecretChannel__KeyRingCertificatePkcs12=',
         'geoprocessing.kubernetesJobs.serviceAccount.name=honua-worker',
     ]
     manifests = render(GP, *args(common + gp_settings + aws_settings))
@@ -237,7 +257,7 @@ def check_managed_wrapping_keys():
         for key, value in parameters.items() if key.endswith('__Key')
     }
     assert worker_env['env.Operations__SecretChannel__AwsKmsKeyArn'] == ring
-    assert worker_env['env.Operations__SecretChannel__AwsKmsConnectionKeyArn'] == connections
+    assert 'env.Operations__SecretChannel__AwsKmsConnectionKeyArn' not in worker_env
 
     vault_settings = [
         'security.managedKeys.provider=VaultTransit',

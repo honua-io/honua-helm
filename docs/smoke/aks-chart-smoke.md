@@ -51,7 +51,7 @@ Live (operator) — first configure the `aks-smoke` GitHub Environment:
 
 - Secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (an
   OIDC app federated to this repo, see below), plus `HONUA_DB_CONNECTION`,
-  `HONUA_ADMIN_PASSWORD`, `HONUA_MASTER_KEY`.
+  `HONUA_ADMIN_PASSWORD` and a managed-custody values file with workload identity.
 - Variables: `AKS_RESOURCE_GROUP`, `AKS_CLUSTER_NAME`.
 
 The OIDC app needs a federated credential whose subject is
@@ -85,7 +85,6 @@ Live AKS install + upgrade + rollback smoke:
 ```bash
 export HONUA_DB_CONNECTION='Host=pg.example.com;Port=5432;Database=honua;Username=honua;Password=...'
 export HONUA_ADMIN_PASSWORD='...'        # >=16 chars, mixed case + digit + special
-export HONUA_MASTER_KEY='...'            # >=32 chars
 
 scripts/aks-smoke.sh \
   --release honua \
@@ -95,6 +94,8 @@ scripts/aks-smoke.sh \
   --release-manifest <release-manifest-url> \
   --release-digest sha256:<64hex> \
   --create-runtime-secret \
+  --managed-keys-values /path/to/managed-keys.yaml \
+
   --evidence-dir evidence/aks-<date>
 ```
 

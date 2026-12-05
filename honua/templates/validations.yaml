@@ -105,8 +105,8 @@
 {{- if and (dig "enabled" false $postgis) .Values.postgresql.enabled -}}
 {{- fail "postgis.enabled and postgresql.enabled cannot both be true. The development quick start uses the chart-managed PostGIS database. The Bitnami postgresql subchart does not include PostGIS, so it cannot apply Honua migrations." -}}
 {{- end -}}
-{{- if and .Values.secret.generateCredentials (eq (include "honua.runtimeEnvironment" .) "Production") -}}
-{{- fail "secret.generateCredentials cannot be used when ASPNETCORE_ENVIRONMENT is Production. Set secret.env.HONUA_ADMIN_PASSWORD and secret.env.Security__ConnectionEncryption__MasterKey explicitly." -}}
+{{- if and .Values.secret.generateCredentials (ne (include "honua.isLocalEnvironment" .) "true") -}}
+{{- fail "secret.generateCredentials requires Development or Test. Set secret.env.HONUA_ADMIN_PASSWORD explicitly." -}}
 {{- end -}}
 {{- if eq (include "honua.usesChartManagedPostgresqlConnection" .) "true" -}}
 {{- if .Values.postgresql.enabled -}}
@@ -279,27 +279,14 @@
 {{- end -}}
 {{- end -}}
 {{- $envFromMode := eq (include "honua.gpJobs.envFromMode" .) "true" -}}
-{{- $configEnv := get (.Values.config | default dict) "env" | default dict -}}
-{{- $secretEnv := get (.Values.secret | default dict) "env" | default dict -}}
-{{- $pathKey := "Operations__SecretChannel__KeyRingCertificatePath" -}}
-{{- $importedPath := and $envFromMode (or (get $configEnv $pathKey) (and .Values.secret.create (get $secretEnv $pathKey))) (not (and (hasKey $workerEnv $pathKey) (eq (toString (get $workerEnv $pathKey)) ""))) -}}
-{{- if or $importedPath (and (hasKey $workerEnv $pathKey) (ne (toString (get $workerEnv $pathKey)) "")) -}}
-{{- fail "geoprocessing.kubernetesJobs: the worker environment carries Operations__SecretChannel__KeyRingCertificatePath, but GP Job pods cannot mount files (the server's Job spec has no volumes). Set geoprocessing.kubernetesJobs.workerEnv.Operations__SecretChannel__KeyRingCertificatePkcs12 to an aws:secretsmanager:/azure:keyvault: reference and drop the path with workerEnv.Operations__SecretChannel__KeyRingCertificatePath: \"\"." -}}
-{{- end -}}
-{{- /* Only refuse when the chart can see the server's credentials. With an
-       existing Secret (secret.create=false) the gap is reported in NOTES. */ -}}
-{{- $requiredCredentials := list "ConnectionStrings__DefaultConnection" -}}
-{{- if not (include "honua.managedKeysProvider" .) -}}
-{{- $requiredCredentials = append $requiredCredentials "Security__ConnectionEncryption__MasterKey" -}}
-{{- end -}}
-{{- range $required := $requiredCredentials -}}
-{{- if and (not $envFromMode) $.Values.secret.create (not (hasKey $workerEnv $required)) -}}
+{{- /* Existing Secrets are opaque at render time. Report missing keys in NOTES. */ -}}
+{{- $required := "ConnectionStrings__DefaultConnection" -}}
+{{- if and (not $envFromMode) .Values.secret.create (not (hasKey $workerEnv $required)) -}}
 {{- fail (printf "geoprocessing.kubernetesJobs: GP Job workers need %s, and the chart cannot project it from a Kubernetes Secret because the server's Job spec carries literal env only. Put an aws:secretsmanager:/azure:keyvault: reference in secret.env.%s (inherited when inheritServerEnvironment is true) or in geoprocessing.kubernetesJobs.workerEnv.%s." $required $required $required) -}}
-{{- end -}}
 {{- end -}}
 {{- $sa := get $gp "serviceAccount" | default dict -}}
 {{- if and (eq (include "honua.managedKeysProvider" .) "AwsKms") (or (not (get $sa "name")) (eq (get $sa "name") "default")) -}}
-{{- fail "AWS KMS requires a named geoprocessing.kubernetesJobs.serviceAccount with access to the managed wrapping keys." -}}
+{{- fail "AWS KMS requires a named geoprocessing.kubernetesJobs.serviceAccount with access to decrypt the managed data-protection key ring." -}}
 {{- end -}}
 {{- if and (not (eq (toString (ternary true (get $sa "create") (not (hasKey $sa "create")))) "true")) (not (trim (toString (default "" (get $sa "name"))))) -}}
 {{- fail "geoprocessing.kubernetesJobs.serviceAccount.name is required when geoprocessing.kubernetesJobs.serviceAccount.create is false." -}}

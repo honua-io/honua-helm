@@ -476,8 +476,6 @@ config:
     ASPNETCORE_URLS: "http://+:8080"
 
 # Chart-managed Secret. When secret.create=true, supply HONUA_ADMIN_PASSWORD.
-# The chart requires Security__ConnectionEncryption__MasterKey when
-# security.managedKeys.provider is empty for compatibility with older images.
 # Supply ConnectionStrings__DefaultConnection unless the PostgreSQL subchart
 # or chart-managed PostGIS derives it. Empty strings are omitted before validation.
 # When secret.create=false, provide secret.name or at least one extraEnvFrom
@@ -485,15 +483,12 @@ config:
 secret:
   create: true
   name: ""
-  # Development only. When true, empty admin password, master key, and
-  # chart-managed PostGIS password are generated at install and reused
-  # from the live Secret on upgrade. Refused when ASPNETCORE_ENVIRONMENT is
-  # Production. Never commit the generated values.
+  # Development and Test only. Generate empty admin and chart-managed PostGIS
+  # passwords at install and reuse them from the live Secret on upgrade.
   generateCredentials: false
   env:
     ConnectionStrings__DefaultConnection: ""
     HONUA_ADMIN_PASSWORD: ""
-    Security__ConnectionEncryption__MasterKey: ""
 
 # Additional container environment and source references for platform-managed
 # values such as CSI Secret Store, External Secrets Operator, or Downward API.
@@ -753,7 +748,7 @@ controlPlane:
 #   * Worker environment: with envFromServer (the default) every Job
 #     imports its environment through envFrom. By default it is scoped to what
 #     a worker needs (environmentScope: worker, honua-helm#110): the same
-#     database, master key, key ring, licensing and file storage as the
+#     database, key-ring access, licensing and file storage as the
 #     server, but not the admin password, audit-chain key or other server-only
 #     credentials. This needs a honua-server image at or after bebaada00
 #     (server#5796). Older
@@ -863,7 +858,7 @@ geoprocessing:
     #       Operations__SecretChannel__*, Licensing__*, FileStorage__* and
     #       workerSecretKeys.
     #     With an existing Secret (secret.create=false) the worker takes the
-    #     database and master key (plus workerSecretKeys) from it by key
+    #     database and workerSecretKeys from it by key
     #     (secretKeyRef), so those keys must exist in it. extraEnvFrom sources
     #     are not imported; list worker sources in workerExtraEnvFrom.
     #     The admin password, audit-chain key, OIDC signing keys and other

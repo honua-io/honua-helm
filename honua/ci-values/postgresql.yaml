@@ -8,4 +8,7 @@ postgresql:
 secret:
   env:
     HONUA_ADMIN_PASSWORD: CiAdminPassword1!
-    Security__ConnectionEncryption__MasterKey: ci-connection-encryption-master-key-00000001
+
+config:
+  env:
+    ASPNETCORE_ENVIRONMENT: "Test"

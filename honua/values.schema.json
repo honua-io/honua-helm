@@ -928,7 +928,7 @@
         },
         "generateCredentials": {
           "type": "boolean",
-          "description": "Development only. Generate empty admin, master-key, and PostGIS credentials at install and reuse them from the live Secret on upgrade. Refused when ASPNETCORE_ENVIRONMENT is Production."
+          "description": "Development and Test only. Generate empty admin and PostGIS credentials at install and reuse them from the live Secret on upgrade."
         },
         "env": {
           "type": "object",
@@ -937,9 +937,6 @@
               "type": "string"
             },
             "HONUA_ADMIN_PASSWORD": {
-              "type": "string"
-            },
-            "Security__ConnectionEncryption__MasterKey": {
               "type": "string"
             }
           }

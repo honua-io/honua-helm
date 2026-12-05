@@ -163,9 +163,24 @@ false
 {{- end -}}
 
 {{- define "honua.runtimeEnvironment" -}}
-{{- $configValues := .Values.config | default dict -}}
-{{- $configEnv := get $configValues "env" | default dict -}}
-{{- default "Production" (get $configEnv "ASPNETCORE_ENVIRONMENT") -}}
+{{- $environment := dict -}}
+{{- if .Values.config.create -}}
+{{- include "honua.nonEmptyEnv" (dict "src" .Values.config.env "dst" $environment) -}}
+{{- end -}}
+{{- if .Values.secret.create -}}
+{{- include "honua.nonEmptyEnv" (dict "src" .Values.secret.env "dst" $environment) -}}
+{{- end -}}
+{{- range .Values.extraEnv -}}
+{{- if has .name (list "ASPNETCORE_ENVIRONMENT" "DOTNET_ENVIRONMENT") -}}
+{{- /* Values sourced from another resource are unknown while rendering. */ -}}
+{{- $_ := set $environment .name (default "Production" .value) -}}
+{{- end -}}
+{{- end -}}
+{{- default (default "Production" (get $environment "ASPNETCORE_ENVIRONMENT")) (get $environment "DOTNET_ENVIRONMENT") -}}
+{{- end -}}
+
+{{- define "honua.isLocalEnvironment" -}}
+{{- has (lower (include "honua.runtimeEnvironment" .)) (list "development" "test") -}}
 {{- end -}}
 
 {{- define "honua.usesChartManagedPostgresqlConnection" -}}
@@ -300,7 +315,6 @@ true
        for externally-managed secrets the chart cannot see at render time; keep
        the two in sync. */ -}}
 {{- define "honua.minAdminPasswordLength" -}}16{{- end -}}
-{{- define "honua.minMasterKeyLength" -}}32{{- end -}}
 
 {{- /* Copy non-empty, non-nil string values from the "src" env dict into the
        "dst" dict, then render nothing. Helm passes dicts by reference, so this
@@ -324,7 +338,6 @@ true
        time by the preflight Job. */ -}}
 {{- define "honua.validateSecretComplexity" -}}
 {{- $minPassword := int (include "honua.minAdminPasswordLength" .) -}}
-{{- $minMasterKey := int (include "honua.minMasterKeyLength" .) -}}
 {{- $secretEnv := get (.Values.secret | default dict) "env" | default dict -}}
 {{- $adminPassword := toString (default "" (get $secretEnv "HONUA_ADMIN_PASSWORD")) -}}
 {{- /* A cloud secret reference is validated by the server once resolved. */ -}}
@@ -344,10 +357,6 @@ true
 {{- if not (regexMatch "[^A-Za-z0-9]" $adminPassword) -}}
 {{- fail "secret.env.HONUA_ADMIN_PASSWORD must contain at least one special character." -}}
 {{- end -}}
-{{- end -}}
-{{- $masterKey := toString (default "" (get $secretEnv "Security__ConnectionEncryption__MasterKey")) -}}
-{{- if and $masterKey (ne (include "honua.isSecretReference" $masterKey) "true") (lt (len $masterKey) $minMasterKey) -}}
-{{- fail (printf "secret.env.Security__ConnectionEncryption__MasterKey must be at least %d characters long." $minMasterKey) -}}
 {{- end -}}
 {{- end -}}
 
@@ -374,9 +383,6 @@ true
 {{- end }}
 {{- if not (hasKey $data "HONUA_ADMIN_PASSWORD") }}
 {{- $_ := set $data "HONUA_ADMIN_PASSWORD" (include "honua.adminPassword" .) }}
-{{- end }}
-{{- if and (not (include "honua.managedKeysProvider" .)) (not (hasKey $data "Security__ConnectionEncryption__MasterKey")) }}
-{{- $_ := set $data "Security__ConnectionEncryption__MasterKey" (include "honua.masterKey" .) }}
 {{- end }}
 {{- /* Credential complexity/length policy lives in honua.validateSecretComplexity
        and is enforced from templates/validations.yaml; this helper only resolves
@@ -453,29 +459,6 @@ true
 {{- $value -}}
 {{- end -}}
 {{- end -}}
-
-{{- define "honua.masterKey" -}}
-{{- if not (hasKey .Values "_honuaResolved") -}}
-{{- $_ := set .Values "_honuaResolved" dict -}}
-{{- end -}}
-{{- if hasKey (index .Values "_honuaResolved") "masterKey" -}}
-{{- index (index .Values "_honuaResolved") "masterKey" -}}
-{{- else -}}
-{{- $value := toString (default "" (get (.Values.secret.env | default dict) "Security__ConnectionEncryption__MasterKey")) -}}
-{{- if not $value -}}
-{{- if not .Values.secret.generateCredentials -}}
-{{- fail "secret.env.Security__ConnectionEncryption__MasterKey is required. Set it to a secure random string of at least 32 characters, or set secret.generateCredentials for a development install." -}}
-{{- end -}}
-{{- $value = include "honua.lookupSecretKey" (dict "namespace" .Release.Namespace "name" (include "honua.secretName" .) "key" "Security__ConnectionEncryption__MasterKey") -}}
-{{- if not $value -}}
-{{- $value = randAlphaNum 48 -}}
-{{- end -}}
-{{- end -}}
-{{- $_ := set (index .Values "_honuaResolved") "masterKey" $value -}}
-{{- $value -}}
-{{- end -}}
-{{- end -}}
-
 
 {{- define "honua.postgisHost" -}}
 {{- printf "%s-postgis" (include "honua.fullname" . | trunc 55 | trimSuffix "-") -}}
@@ -635,7 +618,7 @@ true
 {{- /* Worker environment scope (honua-helm#110). "worker" (the default) gives
        each Job only the settings a worker host needs: the server's
        non-credential configuration plus the database,
-       connection-encryption master key, operation key ring, licensing and
+       operation key ring, licensing and
        file storage credentials. Server-only credentials (the admin password,
        the audit-chain key, OIDC signing keys, SMTP and API keys) never reach
        a worker, so the job identity need not be able to read them. "server"
@@ -674,11 +657,11 @@ true
 {{- end -}}
 
 {{- /* A credential a worker host needs: the database,
-       the connection-encryption master key, the operation key ring,
+       the operation key ring,
        licensing, file storage, or a name listed in workerSecretKeys.
        Called with (dict "name" <key> "extra" <workerSecretKeys>). */ -}}
 {{- define "honua.gpJobs.isWorkerCredential" -}}
-{{- if or (has .name .extra) (regexMatch "^(ConnectionStrings__DefaultConnection|(Security__ConnectionEncryption|Operations__SecretChannel|Licensing|FileStorage)__[A-Za-z0-9_.-]+)$" .name) -}}true{{- else -}}false{{- end -}}
+{{- if or (has .name .extra) (regexMatch "^(ConnectionStrings__DefaultConnection|(Operations__SecretChannel|Licensing|FileStorage)__[A-Za-z0-9_.-]+)$" .name) -}}true{{- else -}}false{{- end -}}
 {{- end -}}
 
 {{- /* A setting that carries or points at a credential: a sensitive name
@@ -732,7 +715,7 @@ true
 {{- /* Scoped mode with an existing runtime Secret (secret.create=false): the
        chart cannot read or filter it, so each worker credential is taken by
        key (secretKeyRef) instead of importing the whole Secret: the database
-       and master key, plus workerSecretKeys. A key the worker already
+       plus workerSecretKeys. A key the worker already
        gets from the scoped ConfigMap or a workerEnv literal is skipped.
        Result: name => "<secret>:<key>". */ -}}
 {{- define "honua.gpJobs.workerSecretKeyRefs" -}}
@@ -744,9 +727,6 @@ true
 {{- $_ := set $literals "Licensing__LicenseContent" "" -}}
 {{- end -}}
 {{- $keys := concat (list "ConnectionStrings__DefaultConnection") (include "honua.gpJobs.workerSecretKeys" . | fromJsonArray) -}}
-{{- if not (include "honua.managedKeysProvider" .) -}}
-{{- $keys = append $keys "Security__ConnectionEncryption__MasterKey" -}}
-{{- end -}}
 {{- range $key := $keys -}}
 {{- if and (not (hasKey $config $key)) (not (hasKey $literals $key)) -}}
 {{- $_ := set $refs $key (printf "%s:%s" $.Values.secret.name $key) -}}
@@ -864,7 +844,9 @@ true
 {{- $_ := set $env $key (toString $value) -}}
 {{- end -}}
 {{- end -}}
-{{- toJson (mergeOverwrite $env (include "honua.managedKeysEnv" . | fromJson)) -}}
+{{- $managedKeys := include "honua.managedKeysEnv" . | fromJson -}}
+{{- $_ := unset $managedKeys "Operations__SecretChannel__AwsKmsConnectionKeyArn" -}}
+{{- toJson (mergeOverwrite $env $managedKeys) -}}
 {{- end -}}
 
 {{- /* Out-of-band migrations (migrations.job.*). */ -}}
