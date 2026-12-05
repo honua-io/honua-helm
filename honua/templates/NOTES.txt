@@ -122,7 +122,11 @@ semantics.
 {{- if eq (include "honua.gpJobs.enabled" .) "true" }}
 {{- $workerEnv := include "honua.gpJobs.workerEnv" . | fromJson }}
 {{- $missing := list }}
-{{- range $required := list "ConnectionStrings__DefaultConnection" "Security__ConnectionEncryption__MasterKey" }}
+{{- $requiredCredentials := list "ConnectionStrings__DefaultConnection" }}
+{{- if not (include "honua.managedKeysProvider" .) }}
+{{- $requiredCredentials = append $requiredCredentials "Security__ConnectionEncryption__MasterKey" }}
+{{- end }}
+{{- range $required := $requiredCredentials }}
 {{- if and (ne (include "honua.gpJobs.envFromMode" $) "true") (not (hasKey $workerEnv $required)) }}{{ $missing = append $missing $required }}{{ end }}
 {{- end }}
 

@@ -135,7 +135,7 @@ spec:
                 return 1
               }
 
-              for var in ConnectionStrings__DefaultConnection HONUA_ADMIN_PASSWORD Security__ConnectionEncryption__MasterKey; do
+              for var in ConnectionStrings__DefaultConnection HONUA_ADMIN_PASSWORD{{ if not (include "honua.managedKeysProvider" .) }} Security__ConnectionEncryption__MasterKey{{ end }}; do
                 eval "value=\${$var:-}"
                 if [ -z "$value" ]; then
                   fail "missing required environment variable ${var}"
@@ -178,9 +178,11 @@ spec:
               esac
               fi
 
+              {{- if not (include "honua.managedKeysProvider" .) }}
               if [ "${#Security__ConnectionEncryption__MasterKey}" -lt {{ include "honua.minMasterKeyLength" . }} ]; then
                 fail "Security__ConnectionEncryption__MasterKey must be at least {{ include "honua.minMasterKeyLength" . }} characters long"
               fi
+              {{- end }}
 
               if is_secret_reference "${ConnectionStrings__DefaultConnection}"; then
                 echo "Skipping PostgreSQL TCP reachability check: ConnectionStrings__DefaultConnection is a secret reference the server resolves at startup."

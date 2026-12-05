@@ -34,13 +34,13 @@ helm upgrade --install honua ./honua \
 | Condition | Required values | Evidence |
 | --- | --- | --- |
 | Image identity | Exactly one of `image.tag` or `image.digest`; when `image.digest` is set, `image.pullPolicy` must be `IfNotPresent` or `Never` | `honua/values.schema.json`, `honua/templates/validations.yaml` |
-| Chart-managed Secret (`secret.create=true`, `secret.generateCredentials=false`) | `secret.env.HONUA_ADMIN_PASSWORD` at least 16 characters with uppercase, lowercase, digit, and special characters; `secret.env.Security__ConnectionEncryption__MasterKey` at least 32 characters long | `honua/templates/secret.yaml` |
+| Chart-managed Secret (`secret.create=true`, `secret.generateCredentials=false`) | `secret.env.HONUA_ADMIN_PASSWORD` at least 16 characters with uppercase, lowercase, digit, and special characters; `secret.env.Security__ConnectionEncryption__MasterKey` at least 32 characters long when `security.managedKeys.provider` is empty | `honua/templates/secret.yaml` |
 | Development credential generation (`secret.generateCredentials=true`) | Refused when `ASPNETCORE_ENVIRONMENT` is `Production`. Empty admin password, master key, and PostGIS password are generated into Secrets | `honua/templates/validations.yaml`, `honua/templates/secret.yaml` |
 | Chart-managed Secret with external PostgreSQL (`postgresql.enabled=false` and `postgis.enabled=false`) | `secret.env.ConnectionStrings__DefaultConnection` | `honua/templates/secret.yaml` |
 | Chart-managed PostGIS (`postgis.enabled=true`) | `postgis.auth.username` and `postgis.auth.database`. Password may be empty only when `secret.generateCredentials=true`. Mutually exclusive with `postgresql.enabled` | `honua/templates/postgis.yaml` |
 | PostgreSQL subchart enabled (`postgresql.enabled=true`) | `postgresql.auth.username`, `postgresql.auth.password`, `postgresql.auth.database` | `honua/values.schema.json`, `honua/templates/secret.yaml` |
 | Existing Secret mode (`secret.create=false`) | `secret.name` or at least one `extraEnvFrom` source | `honua/values.schema.json`, `honua/templates/validations.yaml` |
-| External runtime environment source | `ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD`, `Security__ConnectionEncryption__MasterKey` | Runtime contract documented here; Kubernetes cannot validate external Secret keys at Helm render time |
+| External runtime environment source | `ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD` and, when `security.managedKeys.provider` is empty, `Security__ConnectionEncryption__MasterKey` | Runtime contract documented here; Kubernetes cannot validate external Secret keys at Helm render time |
 | Removed chart-managed Redis (`redis.enabled=true`) | Fails render: Honua Server does not use Redis | `honua/templates/validations.yaml` |
 | Autoscaling (`autoscaling.enabled=true`) | `autoscaling.targetCPUUtilizationPercentage` or `autoscaling.targetMemoryUtilizationPercentage` greater than `0` | `honua/values.schema.json`, `honua/templates/hpa.yaml` |
 | Autoscaling (`autoscaling.enabled=true`) | `config.env.Deployment__Mode` must be `MultiNode` (not `SingleInstance`); MultiNode also requires a shared cloud `FileStorage:Provider` of `AwsS3` or `AzureBlob` (`Local` is rejected) | `honua/templates/validations.yaml` (chart-time); MultiNode runtime requirements enforced by Honua Server `ConfigurationValidationService` |
@@ -78,6 +78,103 @@ The Deployment loads environment data with `envFrom`:
 
 Empty string and null-like values in `config.env` and `secret.env` are omitted
 from rendered ConfigMap and Secret data before template-required checks run.
+
+## Managed wrapping keys
+
+Use a server image that supports managed key custody with either `AwsKms` or
+`VaultTransit`. Give the Data Protection key ring and saved connections
+different wrapping keys. Keep the provider, key identifiers and prior key
+versions available for the full lifetime of all restorable backups. Preserve
+the provider separately from the chart release, namespace, and PostgreSQL
+instance. Keep the same keys when reinstalling or restoring.
+
+Remove the legacy master-key and key-ring certificate settings from all
+`config.env`, `secret.env`, `extraEnv`, worker overrides and external
+`envFrom` resources. The chart cannot inspect external Secrets and ConfigMaps
+at render time. The chart skips the development master-key generation and
+preflight checks for managed custody. The application's credential access
+under the installed service account must still be exercised before promoting
+the deployment.
+
+The Deployment and migration Job use the following named workload account. On
+first install, the migration hook runs before Helm creates the chart's
+ServiceAccount. Pre-create the workload account and set
+`serviceAccount.create=false`, or set `migrations.job.serviceAccountName` to a
+separately provisioned workload account with equivalent key access. Bind the
+deployment and migration identities explicitly in the selected provider.
+
+### AWS KMS with EKS workload identity
+
+Apply the independently retained AWS custody bootstrap and consume its
+outputs through the EKS Terraform handoff. For standalone chart installations
+set these values directly, using the immutable ARN of each key:
+
+```yaml
+serviceAccount:
+  create: false
+  name: honua-workload
+security:
+  managedKeys:
+    provider: AwsKms
+    aws:
+      keyRingKeyArn: arn:aws:kms:us-west-2:123456789012:key/11111111-1111-1111-1111-111111111111
+      connectionKeyArn: arn:aws:kms:us-west-2:123456789012:key/22222222-2222-2222-2222-222222222222
+```
+
+Grant only `kms:Encrypt` and `kms:Decrypt` on the individual ARNs with the
+matching `kms:EncryptionContext:HonuaPurpose` condition. Use
+`Honua.Server.DataProtectionKeyRing.v1` for the key ring and
+`Honua.Server.SavedConnection.v1` for saved connections. The saved connection
+context also includes the individual `ConnectionId`. Use EKS workload
+identity for the named accounts and ensure the key policy delegates these
+actions. Enabled geoprocessing Jobs require a named
+`geoprocessing.kubernetesJobs.serviceAccount` with the same scoped wrapping
+permissions. The chart projects the provider and two key identifiers to
+workers.
+
+### Vault Transit with a Kubernetes workload JWT
+
+Provision an HTTPS Vault origin with a trusted server certificate and two
+non-derived `aes256-gcm96` Transit keys. Disable export and plaintext backup
+for each key. Bind Vault's JWT auth mount to the trusted Kubernetes service
+account token issuer and configure an exact workload subject
+(`system:serviceaccount:<namespace>:<service-account>`) and audience. Set the
+same audience in the chart. Keep Vault's login tokens short-lived and use a
+separate role and policy for each deployment. Grant the Vault role only the
+`update` capability on each key's Transit encrypt and decrypt paths:
+
+```hcl
+path "transit/encrypt/honua-key-ring"     { capabilities = ["update"] }
+path "transit/decrypt/honua-key-ring"     { capabilities = ["update"] }
+path "transit/encrypt/honua-connections" { capabilities = ["update"] }
+path "transit/decrypt/honua-connections" { capabilities = ["update"] }
+```
+
+```yaml
+serviceAccount:
+  create: false
+  name: honua-workload
+security:
+  managedKeys:
+    provider: VaultTransit
+    vault:
+      address: https://vault.example.com
+      transitMount: transit
+      keyRingKey: honua-key-ring
+      connectionKey: honua-connections
+      authMount: jwt
+      role: honua-workload
+      audience: vault-honua-prod
+```
+
+The Deployment and migration Job read a dedicated projected service account
+token with a 600-second expiration from a read-only volume. Vault Transit with
+geoprocessing Jobs is rejected at render time until those pods can mount a
+projected token. Preserve old key versions when rotating them, and keep
+`min_decryption_version` within the backup recovery window. The TLS and
+custody checks must be run with the live deployed identities before claiming
+provider or hybrid transport qualification.
+[Per-hop TLS evidence](https://github.com/honua-io/honua-iac/blob/trunk/docs/tls-qualification.md)
 
 ## Licensing in 2026.1 and re-enabling in 2026.2
 

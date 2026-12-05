@@ -6,6 +6,7 @@ digest-pinned stage overlay, the ingress refusal of /metrics in the stage
 and prod overlays, and the ServiceMonitor scrape credential (honua-helm#139). The kind smoke (scripts/gp-kubernetes-jobs-smoke.sh) proves
 the admission policy against a live API server.
 """
+import base64
 from pathlib import Path
 import subprocess
 
@@ -180,10 +181,98 @@ def check_service_monitor_credentials():
     assert not of_kind(render(BASE), 'ServiceMonitor'), 'ServiceMonitor must stay opt-in'
 
 
+def check_managed_wrapping_keys():
+    def args(settings):
+        return [part for setting in settings for part in ('--set', setting)]
+
+    def pod_of(manifests, kind, component='server'):
+        [manifest] = [
+            item for item in of_kind(manifests, kind)
+            if item['spec']['template']['metadata']['labels'].get('app.kubernetes.io/component') == component
+        ]
+        return manifest['spec']['template']['spec']
+
+    def environment(pod):
+        return {env['name']: env.get('value') for env in pod['containers'][0]['env']}
+
+    key_prefix = 'arn:aws:kms:us-west-2:123456789012:key/'
+    ring = key_prefix + '11111111-1111-1111-1111-111111111111'
+    connections = key_prefix + '22222222-2222-2222-2222-222222222222'
+    common = [
+        'secret.env.Security__ConnectionEncryption__MasterKey=',
+        'serviceAccount.name=honua-workload',
+        'serviceAccount.create=false',
+        'migrations.job.enabled=true',
+    ]
+    aws_settings = [
+        'security.managedKeys.provider=AwsKms',
+        'security.managedKeys.aws.keyRingKeyArn=' + ring,
+        'security.managedKeys.aws.connectionKeyArn=' + connections,
+    ]
+    aws = render(BASE, *args(common + aws_settings))
+    for pod in (pod_of(aws, 'Deployment'), pod_of(aws, 'Job', 'migrate')):
+        assert pod['serviceAccountName'] == 'honua-workload'
+        values = environment(pod)
+        assert values['Operations__SecretChannel__KeyRingProvider'] == 'AwsKms'
+        assert values['Operations__SecretChannel__AwsKmsKeyArn'] == ring
+        assert values['Operations__SecretChannel__AwsKmsConnectionKeyArn'] == connections
+        assert all(volume['name'] != 'honua-vault-jwt' for volume in pod.get('volumes', []))
+    assert all('Security__ConnectionEncryption__MasterKey' not in item.get('data', {})
+               for item in of_kind(aws, 'Secret'))
+    error = refused(BASE, *args(common + aws_settings + ['security.managedKeys.aws.connectionKeyArn=' + ring]))
+    assert 'distinct immutable KMS key ARNs' in error, error
+    error = refused(BASE, *args(common + aws_settings + ['serviceAccount.create=true']))
+    assert 'named workload service account for the migration hook' in error, error
+
+    gp_settings = [
+        'migrations.job.enabled=false',
+        'secret.env.Operations__SecretChannel__KeyRingCertificatePkcs12=',
+        'geoprocessing.kubernetesJobs.serviceAccount.name=honua-worker',
+    ]
+    manifests = render(GP, *args(common + gp_settings + aws_settings))
+    parameters = next(item['data'] for item in of_kind(manifests, 'Secret')
+                      if item['metadata']['name'].endswith('-gp-kubernetes-jobs'))
+    worker_env = {
+        base64.b64decode(value).decode(): base64.b64decode(parameters[key[:-3] + 'Value']).decode()
+        for key, value in parameters.items() if key.endswith('__Key')
+    }
+    assert worker_env['env.Operations__SecretChannel__AwsKmsKeyArn'] == ring
+    assert worker_env['env.Operations__SecretChannel__AwsKmsConnectionKeyArn'] == connections
+
+    vault_settings = [
+        'security.managedKeys.provider=VaultTransit',
+        'security.managedKeys.vault.address=https://vault.example',
+        'security.managedKeys.vault.keyRingKey=honua-ring',
+        'security.managedKeys.vault.connectionKey=honua-connections',
+        'security.managedKeys.vault.role=honua',
+        'security.managedKeys.vault.audience=vault-honua',
+    ]
+    vault = render(BASE, *args(common + vault_settings))
+    for pod in (pod_of(vault, 'Deployment'), pod_of(vault, 'Job', 'migrate')):
+        values = environment(pod)
+        assert values['Operations__SecretChannel__KeyRingProvider'] == 'VaultTransit'
+        assert values['Operations__SecretChannel__VaultTransitKey'] == 'honua-ring'
+        assert values['Operations__SecretChannel__VaultTransitConnectionKey'] == 'honua-connections'
+        assert values['Operations__SecretChannel__VaultJwtFile'] == '/var/run/secrets/honua-vault/token'
+        jwt = next(volume for volume in pod['volumes'] if volume['name'] == 'honua-vault-jwt')
+        assert jwt['projected']['sources'] == [
+            {'serviceAccountToken': {'audience': 'vault-honua', 'expirationSeconds': 600, 'path': 'token'}},
+        ]
+        mount = next(item for item in pod['containers'][0]['volumeMounts'] if item['name'] == 'honua-vault-jwt')
+        assert mount == {'name': 'honua-vault-jwt', 'mountPath': '/var/run/secrets/honua-vault', 'readOnly': True}
+    error = refused(BASE, *args(common + vault_settings + ['security.managedKeys.vault.address=http://vault.example']))
+    assert 'HTTPS origin' in error, error
+    error = refused(GP, *args(common + gp_settings + vault_settings))
+    assert 'cannot mount it' in error, error
+    error = refused(BASE, *args(common + vault_settings + ['config.env.Operations__SecretChannel__VaultRole=override']))
+    assert 'Remove Operations__SecretChannel__VaultRole' in error, error
+
+
 check_network_policy()
 check_network_policy_options()
 check_stage_digest_pin()
 check_metrics_refused_at_ingress()
 check_gp_admission_policy()
 check_service_monitor_credentials()
+check_managed_wrapping_keys()
 print('chart hardening render regressions passed')

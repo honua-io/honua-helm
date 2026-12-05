@@ -366,6 +366,22 @@ affinity: {}
 # (Security__RequestSecretReferences__<List>__<n>). Server images that predate
 # the setting ignore these variables.
 security:
+  # Managed custody for operation key-ring XML and saved connection secrets.
+  # Select AwsKms or VaultTransit after provisioning two separate wrapping keys
+  # and binding the named workload service account to their use.
+  managedKeys:
+    provider: ""
+    aws:
+      keyRingKeyArn: ""
+      connectionKeyArn: ""
+    vault:
+      address: ""
+      transitMount: transit
+      keyRingKey: ""
+      connectionKey: ""
+      authMount: jwt
+      role: ""
+      audience: vault
   requestSecretReferences:
     # Exact environment variable names a request may name as env:NAME
     # (case-sensitive), e.g. ["HONUA_IMPORT_GEOSERVICES_TOKEN"].

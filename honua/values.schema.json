@@ -383,6 +383,59 @@
       "type": "object",
       "description": "Server security policy settings rendered as Deployment environment variables.",
       "properties": {
+        "managedKeys": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "",
+                "AwsKms",
+                "VaultTransit"
+              ]
+            },
+            "aws": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "keyRingKeyArn": {
+                  "type": "string"
+                },
+                "connectionKeyArn": {
+                  "type": "string"
+                }
+              }
+            },
+            "vault": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "transitMount": {
+                  "type": "string"
+                },
+                "keyRingKey": {
+                  "type": "string"
+                },
+                "connectionKey": {
+                  "type": "string"
+                },
+                "authMount": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "audience": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
         "requestSecretReferences": {
           "type": "object",
           "description": "Allowlist for request-supplied secret references (Security:RequestSecretReferences). Deny-by-default: empty lists permit nothing.",

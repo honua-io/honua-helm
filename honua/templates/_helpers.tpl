@@ -375,7 +375,7 @@ true
 {{- if not (hasKey $data "HONUA_ADMIN_PASSWORD") }}
 {{- $_ := set $data "HONUA_ADMIN_PASSWORD" (include "honua.adminPassword" .) }}
 {{- end }}
-{{- if not (hasKey $data "Security__ConnectionEncryption__MasterKey") }}
+{{- if and (not (include "honua.managedKeysProvider" .)) (not (hasKey $data "Security__ConnectionEncryption__MasterKey")) }}
 {{- $_ := set $data "Security__ConnectionEncryption__MasterKey" (include "honua.masterKey" .) }}
 {{- end }}
 {{- /* Credential complexity/length policy lives in honua.validateSecretComplexity
@@ -743,7 +743,10 @@ true
 {{- if .Values.licensing.licenseSecretRef.name -}}
 {{- $_ := set $literals "Licensing__LicenseContent" "" -}}
 {{- end -}}
-{{- $keys := concat (list "ConnectionStrings__DefaultConnection" "Security__ConnectionEncryption__MasterKey") (include "honua.gpJobs.workerSecretKeys" . | fromJsonArray) -}}
+{{- $keys := concat (list "ConnectionStrings__DefaultConnection") (include "honua.gpJobs.workerSecretKeys" . | fromJsonArray) -}}
+{{- if not (include "honua.managedKeysProvider" .) -}}
+{{- $keys = append $keys "Security__ConnectionEncryption__MasterKey" -}}
+{{- end -}}
 {{- range $key := $keys -}}
 {{- if and (not (hasKey $config $key)) (not (hasKey $literals $key)) -}}
 {{- $_ := set $refs $key (printf "%s:%s" $.Values.secret.name $key) -}}
@@ -861,7 +864,7 @@ true
 {{- $_ := set $env $key (toString $value) -}}
 {{- end -}}
 {{- end -}}
-{{- toJson $env -}}
+{{- toJson (mergeOverwrite $env (include "honua.managedKeysEnv" . | fromJson)) -}}
 {{- end -}}
 
 {{- /* Out-of-band migrations (migrations.job.*). */ -}}
@@ -926,11 +929,17 @@ default
 {{- end -}}
 
 {{- define "honua.serverVolumeMounts" -}}
-{{- if or .Values.tmpVolume.enabled .Values.extraVolumeMounts }}
+{{- $vault := eq (include "honua.managedKeysProvider" .) "VaultTransit" -}}
+{{- if or .Values.tmpVolume.enabled .Values.extraVolumeMounts $vault }}
 volumeMounts:
   {{- if .Values.tmpVolume.enabled }}
   - name: tmp
     mountPath: /tmp
+  {{- end }}
+  {{- if $vault }}
+  - name: honua-vault-jwt
+    mountPath: /var/run/secrets/honua-vault
+    readOnly: true
   {{- end }}
   {{- with .Values.extraVolumeMounts }}
   {{- toYaml . | nindent 2 }}
@@ -939,7 +948,8 @@ volumeMounts:
 {{- end -}}
 
 {{- define "honua.serverVolumes" -}}
-{{- if or .Values.tmpVolume.enabled .Values.extraVolumes }}
+{{- $vault := eq (include "honua.managedKeysProvider" .) "VaultTransit" -}}
+{{- if or .Values.tmpVolume.enabled .Values.extraVolumes $vault }}
 volumes:
   {{- if .Values.tmpVolume.enabled }}
   - name: tmp
@@ -949,6 +959,15 @@ volumes:
     {{- else }}
     emptyDir: {}
     {{- end }}
+  {{- end }}
+  {{- if $vault }}
+  - name: honua-vault-jwt
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: {{ .Values.security.managedKeys.vault.audience | quote }}
+            expirationSeconds: 600
+            path: token
   {{- end }}
   {{- with .Values.extraVolumes }}
   {{- toYaml . | nindent 2 }}

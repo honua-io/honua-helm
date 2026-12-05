@@ -1,3 +1,4 @@
+{{- include "honua.validateManagedKeys" . -}}
 {{- /*
   Single validation layer for the chart's cross-field / render-time guards.
 
@@ -287,12 +288,19 @@
 {{- end -}}
 {{- /* Only refuse when the chart can see the server's credentials. With an
        existing Secret (secret.create=false) the gap is reported in NOTES. */ -}}
-{{- range $required := list "ConnectionStrings__DefaultConnection" "Security__ConnectionEncryption__MasterKey" -}}
+{{- $requiredCredentials := list "ConnectionStrings__DefaultConnection" -}}
+{{- if not (include "honua.managedKeysProvider" .) -}}
+{{- $requiredCredentials = append $requiredCredentials "Security__ConnectionEncryption__MasterKey" -}}
+{{- end -}}
+{{- range $required := $requiredCredentials -}}
 {{- if and (not $envFromMode) $.Values.secret.create (not (hasKey $workerEnv $required)) -}}
-{{- fail (printf "geoprocessing.kubernetesJobs: GP Job workers need %s (the same database and master key as the server), and the chart cannot project it from a Kubernetes Secret because the server's Job spec carries literal env only. Put an aws:secretsmanager:/azure:keyvault: reference in secret.env.%s (inherited when inheritServerEnvironment is true) or in geoprocessing.kubernetesJobs.workerEnv.%s." $required $required $required) -}}
+{{- fail (printf "geoprocessing.kubernetesJobs: GP Job workers need %s, and the chart cannot project it from a Kubernetes Secret because the server's Job spec carries literal env only. Put an aws:secretsmanager:/azure:keyvault: reference in secret.env.%s (inherited when inheritServerEnvironment is true) or in geoprocessing.kubernetesJobs.workerEnv.%s." $required $required $required) -}}
 {{- end -}}
 {{- end -}}
 {{- $sa := get $gp "serviceAccount" | default dict -}}
+{{- if and (eq (include "honua.managedKeysProvider" .) "AwsKms") (or (not (get $sa "name")) (eq (get $sa "name") "default")) -}}
+{{- fail "AWS KMS requires a named geoprocessing.kubernetesJobs.serviceAccount with access to the managed wrapping keys." -}}
+{{- end -}}
 {{- if and (not (eq (toString (ternary true (get $sa "create") (not (hasKey $sa "create")))) "true")) (not (trim (toString (default "" (get $sa "name"))))) -}}
 {{- fail "geoprocessing.kubernetesJobs.serviceAccount.name is required when geoprocessing.kubernetesJobs.serviceAccount.create is false." -}}
 {{- end -}}

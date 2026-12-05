@@ -189,7 +189,7 @@ spec:
             {{- /* Database:MigrationSafety. Explicit env wins over every envFrom
                    source; validations.yaml rejects the same key in config.env,
                    secret.env or extraEnv so there is one source of truth. */}}
-            {{- range $name, $value := (include "honua.migrationSafetyEnv" . | fromJson) }}
+            {{- range $name, $value := (merge (include "honua.migrationSafetyEnv" . | fromJson) (include "honua.managedKeysEnv" . | fromJson)) }}
             - name: {{ $name }}
               value: {{ $value | quote }}
             {{- end }}

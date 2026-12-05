@@ -83,7 +83,7 @@ spec:
           env:
             - name: HONUA_MIGRATE_ONLY
               value: "true"
-            {{- range $name, $value := (include "honua.migrationSafetyEnv" . | fromJson) }}
+            {{- range $name, $value := (merge (include "honua.migrationSafetyEnv" . | fromJson) (include "honua.managedKeysEnv" . | fromJson)) }}
             - name: {{ $name }}
               value: {{ $value | quote }}
             {{- end }}
