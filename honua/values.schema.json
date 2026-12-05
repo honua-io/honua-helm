@@ -261,6 +261,16 @@
             },
             "envFromServer": { "type": "boolean", "description": "Import the server's runtime Secret and ConfigMap into every Job through envFrom (honua-server >= bebaada00, server#5796)." },
             "environmentScope": { "type": "string", "enum": ["worker", "server"], "description": "worker (default): Jobs get only the settings a worker needs (honua-helm#110). server: Jobs import the server's runtime Secret, ConfigMap and extraEnvFrom sources whole." },
+            "databaseSecretRef": {
+              "type": ["object", "null"],
+              "description": "Kubernetes Secret and key holding a resolved PostgreSQL connection string in the worker Job namespace.",
+              "additionalProperties": false,
+              "required": ["name", "key"],
+              "properties": {
+                "name": { "type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" },
+                "key": { "type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[A-Za-z0-9._-]+$" }
+              }
+            },
             "workerSecretKeys": {
               "type": "array",
               "description": "Extra server credential names forwarded to workers when environmentScope=worker.",

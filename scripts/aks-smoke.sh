@@ -278,7 +278,7 @@ run_tee helm install "${RELEASE}" "${CHART_DIR}" -n "${NAMESPACE}" \
   --wait --timeout "${TIMEOUT}" \
   || die "helm install failed"
 
-run helm test "${RELEASE}" -n "${NAMESPACE}" --logs --timeout "${TIMEOUT}" \
+run helm test "${RELEASE}" -n "${NAMESPACE}" --timeout "${TIMEOUT}" \
   | tee "${EVIDENCE_DIR}/healthcheck-install.log" \
   || die "post-install helm test (readiness health check) failed"
 
@@ -289,7 +289,7 @@ run_tee helm upgrade "${RELEASE}" "${CHART_DIR}" -n "${NAMESPACE}" \
   --wait --timeout "${TIMEOUT}" \
   || die "helm upgrade failed"
 
-run helm test "${RELEASE}" -n "${NAMESPACE}" --logs --timeout "${TIMEOUT}" \
+run helm test "${RELEASE}" -n "${NAMESPACE}" --timeout "${TIMEOUT}" \
   | tee "${EVIDENCE_DIR}/healthcheck-upgrade.log" \
   || die "post-upgrade helm test (readiness health check) failed"
 
@@ -297,7 +297,7 @@ run helm test "${RELEASE}" -n "${NAMESPACE}" --logs --timeout "${TIMEOUT}" \
 echo "== Rollback smoke ==" | tee -a "${LOG}"
 run_tee helm rollback "${RELEASE}" 1 -n "${NAMESPACE}" --wait --timeout "${TIMEOUT}" \
   || die "helm rollback failed"
-run helm test "${RELEASE}" -n "${NAMESPACE}" --logs --timeout "${TIMEOUT}" \
+run helm test "${RELEASE}" -n "${NAMESPACE}" --timeout "${TIMEOUT}" \
   | tee "${EVIDENCE_DIR}/healthcheck-rollback.log" \
   || die "post-rollback helm test failed"
 

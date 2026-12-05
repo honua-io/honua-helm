@@ -1017,72 +1017,12 @@ jobs:
           echo "PostGIS did not become ready."
           exit 1
 
-      # The pinned smoke server images predate the PostgreSQL job store and
-      # still use Redis, which the chart itself no longer requires or deploys.
-      - name: Start Redis
-        run: |
-          set -euo pipefail
-
-          cat <<'YAML' | kubectl apply -n honua-smoke -f -
-          apiVersion: apps/v1
-          kind: Deployment
-          metadata:
-            name: honua-redis
-            labels:
-              app.kubernetes.io/name: honua-redis
-          spec:
-            replicas: 1
-            selector:
-              matchLabels:
-                app.kubernetes.io/name: honua-redis
-            template:
-              metadata:
-                labels:
-                  app.kubernetes.io/name: honua-redis
-              spec:
-                containers:
-                  - name: redis
-                    image: redis:7-alpine
-                    args:
-                      - redis-server
-                      - --appendonly
-                      - "no"
-                      - --save
-                      - ""
-                      - --requirepass
-                      - ci-redis-password
-                    ports:
-                      - containerPort: 6379
-          ---
-          apiVersion: v1
-          kind: Service
-          metadata:
-            name: honua-redis
-          spec:
-            selector:
-              app.kubernetes.io/name: honua-redis
-            ports:
-              - name: redis
-                port: 6379
-                targetPort: 6379
-          YAML
-
-          kubectl rollout status deployment/honua-redis -n honua-smoke --timeout=180s
-          for i in {1..60}; do
-            if kubectl exec deployment/honua-redis -n honua-smoke -- redis-cli -h 127.0.0.1 --no-auth-warning -a ci-redis-password ping | grep -q PONG; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "Redis did not become ready."
-          exit 1
-
       - name: Install, upgrade, test, and rollback
         env:
-          # Server 9f2f16a (server#4725), publisher run 34692125246: amd64
+          # Server 532565b, publisher run 44069870471: amd64 PostgreSQL job store.
           # AOT -> JIT -> AOT keeps distinct imageIDs and Disabled licensing.
-          HONUA_IMAGE_DIGEST_A: sha256:51a3fac496dc2e422646603f8675c7517dadad13b1263909fe73c65fd29b445d
-          HONUA_IMAGE_DIGEST_B: sha256:62a3d0b42a9087cba79065944f5956bf2fd4af4bb130b7533e06f1a36b2eb14e
+          HONUA_IMAGE_DIGEST_A: sha256:dbfd0cb4e3eecf2342f466d62a58d2abdc0f33daac6d2deb57f3d975d186efab
+          HONUA_IMAGE_DIGEST_B: sha256:5634572e5374e653b5125a1a452eacd050ecfe69232da0dab515095d6974ec53
         run: |
           set -euo pipefail
           scripts/distinct-digest-smoke.sh
@@ -1177,7 +1117,9 @@ jobs:
             -f honua/values-dev.yaml \
             --wait --timeout 15m
           kubectl rollout status deployment/honua-honua-postgis -n honua-dev --timeout=180s
-          helm test honua --namespace honua-dev --logs --timeout 15m
+          helm test honua --namespace honua-dev --timeout 15m
+          kubectl logs -n honua-dev pod/honua-honua-test-connection
+          kubectl logs -n honua-dev job/honua-honua-preflight-license-status
 
       - name: Capture quick start evidence
         if: always()

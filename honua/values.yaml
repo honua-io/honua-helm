@@ -854,8 +854,7 @@ geoprocessing:
     #       azure:keyvault: reference);
     #     - the Secret holds only the worker credentials from the chart-managed
     #       runtime Secret: ConnectionStrings__DefaultConnection,
-    #       Security__ConnectionEncryption__*,
-    #       Operations__SecretChannel__*, Licensing__*, FileStorage__* and
+    #       Licensing__*, FileStorage__* and
     #       workerSecretKeys.
     #     With an existing Secret (secret.create=false) the worker takes the
     #     database and workerSecretKeys from it by key
@@ -873,6 +872,9 @@ geoprocessing:
     # reference target. Each is forwarded from config.env / secret.env, or by
     # key from an existing Secret.
     workerSecretKeys: []
+    # Optional Secret in the Job namespace with the resolved Npgsql connection
+    # string. The kubelet projects this key in place of the inherited database.
+    databaseSecretRef: null
     # envFrom sources for the workers only (environmentScope=worker), in the
     # extraEnvFrom shape: secretRef/configMapRef name plus optional prefix.
     workerExtraEnvFrom: []

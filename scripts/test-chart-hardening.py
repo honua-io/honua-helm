@@ -249,15 +249,57 @@ def check_managed_wrapping_keys():
         'migrations.job.enabled=false',
         'geoprocessing.kubernetesJobs.serviceAccount.name=honua-worker',
     ]
-    manifests = render(GP, *args(common + gp_settings + aws_settings))
-    parameters = next(item['data'] for item in of_kind(manifests, 'Secret')
-                      if item['metadata']['name'].endswith('-gp-kubernetes-jobs'))
-    worker_env = {
-        base64.b64decode(value).decode(): base64.b64decode(parameters[key[:-3] + 'Value']).decode()
-        for key, value in parameters.items() if key.endswith('__Key')
-    }
-    assert worker_env['env.Operations__SecretChannel__AwsKmsKeyArn'] == ring
-    assert 'env.Operations__SecretChannel__AwsKmsConnectionKeyArn' not in worker_env
+    def job_parameters(settings):
+        manifests = render(GP, *args(common + gp_settings + aws_settings + settings))
+        parameters = next(item['data'] for item in of_kind(manifests, 'Secret')
+                          if item['metadata']['name'].endswith('-gp-kubernetes-jobs'))
+        return {
+            base64.b64decode(value).decode(): base64.b64decode(parameters[key[:-3] + 'Value']).decode()
+            for key, value in parameters.items() if key.endswith('__Key')
+        }
+
+    managed = job_parameters([])
+    assert managed['env.Operations__SecretChannel__AwsKmsKeyArn'] == ring
+    assert managed['env.Operations__SecretChannel__AwsKmsConnectionKeyArn'] == connections
+    native = [
+        'geoprocessing.kubernetesJobs.workload.runtimeProfile=native',
+        'geoprocessing.kubernetesJobs.image.repository=example.org/honua-worker-gdal',
+        'geoprocessing.kubernetesJobs.image.digest=sha256:' + 'a' * 64,
+    ]
+    error = refused(GP, *args(common + gp_settings + aws_settings + native))
+    assert 'databaseSecretRef' in error, error
+    env_reference = ['secret.env.ConnectionStrings__DefaultConnection=env:WORKER_DB']
+    error = refused(GP, *args(common + gp_settings + aws_settings + native + env_reference))
+    assert 'databaseSecretRef' in error, error
+    resolved_db = [
+        'geoprocessing.kubernetesJobs.databaseSecretRef.name=worker-postgres',
+        'geoprocessing.kubernetesJobs.databaseSecretRef.key=connection',
+    ]
+    gdal = job_parameters(native + resolved_db)
+    assert gdal['env.Operations__SecretChannel__AwsKmsKeyArn'] == ring
+    assert 'env.Operations__SecretChannel__AwsKmsConnectionKeyArn' not in gdal
+    assert gdal['k8s.env.ConnectionStrings__DefaultConnection.secretKeyRef'] == 'worker-postgres:connection'
+    assert 'env.ConnectionStrings__DefaultConnection' not in gdal
+    scoped_db = common + gp_settings + aws_settings + native + resolved_db
+    for extra_settings in ([], ['config.env.ConnectionStrings__DefaultConnection=env:API_DB_PASSWORD',
+                                'secret.env.API_DB_PASSWORD=api-only']):
+        manifests = render(GP, *args(scoped_db + extra_settings))
+        for item in manifests:
+            if item['kind'] in ('ConfigMap', 'Secret') and item['metadata']['name'].endswith('-gp-worker-env'):
+                assert {'ConnectionStrings__DefaultConnection', 'API_DB_PASSWORD'}.isdisjoint(item.get('data', {}))
+    external = job_parameters(native + resolved_db + ['secret.create=false', 'secret.name=api-secrets'])
+    assert external['k8s.env.ConnectionStrings__DefaultConnection.secretKeyRef'] == 'worker-postgres:connection'
+    error = refused(GP, *args(common + gp_settings + aws_settings + native + resolved_db +
+                              ['geoprocessing.kubernetesJobs.environmentScope=server']))
+    assert 'environmentScope=worker' in error, error
+
+    for settings in (
+        ['geoprocessing.kubernetesJobs.serviceAccount.name=honua-workload'],
+        ['geoprocessing.kubernetesJobs.serviceAccount.name=default'],
+        ['migrations.job.enabled=true', 'migrations.job.serviceAccountName=honua-worker'],
+    ):
+        error = refused(GP, *args(common + gp_settings + aws_settings + settings))
+        assert 'dedicated worker service account' in error, error
 
     vault_settings = [
         'security.managedKeys.provider=VaultTransit',

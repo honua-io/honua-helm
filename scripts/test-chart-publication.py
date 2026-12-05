@@ -179,6 +179,12 @@ with tempfile.TemporaryDirectory() as temp:
     shutil.copytree(ROOT / 'honua', chart_dir)
     request = resolve(source_revision=REVISION)
     cp.stamp(str(chart_dir), request)
+    dev_values = chart_dir / 'values-dev.yaml'
+    assert yaml.safe_load(dev_values.read_text())['image']['digest'] == SERVER
+    dev_render = subprocess.run(['helm', 'template', 'dev', str(chart_dir), '-f', str(dev_values)],
+                                check=True, capture_output=True, text=True).stdout
+    assert f'ghcr.io/honua-io/honua-server@{SERVER}' in dev_render
+    assert 'Security__ConnectionEncryption__MasterKey' not in dev_render
     assert (ROOT / 'honua' / 'Chart.yaml').read_text().count('appVersion: "0.0.0"') == 1, 'trunk Chart.yaml was edited'
     assert '# ' in (chart_dir / 'values.yaml').read_text(), 'stamping dropped values.yaml comments'
     subprocess.run(['helm', 'lint', str(chart_dir), '-f', str(ROOT / 'honua/ci-values/base.yaml')], check=True,

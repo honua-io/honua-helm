@@ -111,13 +111,17 @@ data:
   {{ $prefix }}ParameterEntries__{{ $entry }}__Value: {{ printf "%s:%s" .Values.licensing.licenseSecretRef.name .Values.licensing.licenseSecretRef.key | b64enc | quote }}
   {{- $entry = add1 $entry }}
   {{- end }}
+  {{- $keyRefs := dict }}
   {{- if and (eq (include "honua.gpJobs.envFromMode" .) "true") (eq (include "honua.gpJobs.scoped" .) "true") }}
-  {{- $keyRefs := include "honua.gpJobs.workerSecretKeyRefs" . | fromJson }}
+  {{- $keyRefs = include "honua.gpJobs.workerSecretKeyRefs" . | fromJson }}
+  {{- end }}
+  {{- with $gp.databaseSecretRef }}
+  {{- $_ := set $keyRefs "ConnectionStrings__DefaultConnection" (printf "%s:%s" .name .key) }}
+  {{- end }}
   {{- range $key := keys $keyRefs | sortAlpha }}
   {{ $prefix }}ParameterEntries__{{ $entry }}__Key: {{ printf "k8s.env.%s.secretKeyRef" $key | b64enc | quote }}
   {{ $prefix }}ParameterEntries__{{ $entry }}__Value: {{ get $keyRefs $key | b64enc | quote }}
   {{- $entry = add1 $entry }}
-  {{- end }}
   {{- end }}
   {{- $workerEnv := include "honua.gpJobs.workerEnv" . | fromJson }}
   {{- range $key := keys $workerEnv | sortAlpha }}

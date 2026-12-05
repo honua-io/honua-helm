@@ -73,7 +73,9 @@ helm test honua
 The development overlay pins the 2026.1 candidate server image by digest and
 starts a chart-managed PostGIS database (pgrouting, pinned by digest).
 `secret.generateCredentials` fills the admin and database passwords at install time and reuses the live Secret
-on upgrade. Do not point this overlay at production data.
+on upgrade. The checkout's pinned development image also gets a generated connection-encryption
+key in its Kubernetes Secret. Packaged charts use their verified release image for this overlay.
+Use the overlay with disposable data.
 
 For direct installs with external data services, the default preflight hook
 checks the configured PostgreSQL/PostGIS host before the Deployment
@@ -627,6 +629,7 @@ discovers the API server, token and CA in-cluster.
 | `envFromServer` | `true` | `ControlPlane:Kubernetes:DefaultEnvFrom{Secrets,ConfigMaps}`: every Job imports its environment through `envFrom`. Needs honua-server at or after `bebaada00` (server#5796). See below. |
 | `environmentScope` | `worker` | `worker`: Jobs get only the settings a worker needs; server-only credentials are withheld (honua-helm#110). `server`: Jobs import the server's runtime Secret, ConfigMap and `extraEnvFrom` whole (the behaviour before #110). See below. |
 | `workerSecretKeys` | `[]` | Extra server credential names forwarded to workers in the `worker` scope. |
+| `databaseSecretRef` | unset | Secret `name` and `key` in the Job namespace containing the resolved PostgreSQL connection string. Overrides the inherited worker database setting. |
 | `workerExtraEnvFrom` | `[]` | `envFrom` sources (the `extraEnvFrom` shape) for workers only, in the `worker` scope. |
 | `inheritServerEnvironment` | `true` | Copies the server's environment into the worker as literal env (see below). |
 | `workerEnv` | `{}` | Extra literal worker env. Wins over `envFrom`. An empty value clears the variable. |
@@ -687,9 +690,12 @@ the assigned-operation entry point delivered by honua-server#6065.
 
 Workers connect to the same database as the server and decrypt Data Protection
 ring entries using their workload identity. Production Kubernetes Job workers
-use AWS KMS. Give the worker identity only ring-key decrypt permission. The
-server identity also encrypts ring entries and wraps and unwraps saved connections
-with a separate key.
+use AWS KMS with a dedicated worker service account and IAM role. A
+`managed` Job runs the full server and uses `kms:Encrypt` and `kms:Decrypt` on
+both the ring and saved-connection keys, each restricted to its own purpose.
+A `native` GDAL Job uses only `kms:Decrypt` on the ring key. If the API uses a
+cloud secret reference for PostgreSQL, give the native worker a Kubernetes
+Secret containing the resolved connection string through `databaseSecretRef`.
 
 #### Scope (`environmentScope`)
 
@@ -723,9 +729,10 @@ The runtime Secret is a credential store, so its entries are allowlisted
 rather than filtered.
 
 With an existing runtime Secret (`secret.create: false`, `secret.name`), the
-chart cannot read or filter it. The worker takes
+chart cannot read or filter it. By default, the worker takes
 `ConnectionStrings__DefaultConnection` and each `workerSecretKeys` name
-from it by key, as `k8s.env.<NAME>.secretKeyRef` workload parameters. Those keys
+from it by key. Set `databaseSecretRef` to take the database from a separate
+Secret in the Job namespace. The chart sends these references as `k8s.env.<NAME>.secretKeyRef` workload parameters. Those keys
 must exist in the Secret, or the Job pod cannot start. A key the worker already
 gets from `config.env` or `workerEnv` is skipped. An existing ConfigMap
 (`config.name` with `config.create: false`) is imported whole, because the

@@ -645,6 +645,9 @@ true
 {{- $settings := dict -}}
 {{- include "honua.nonEmptyEnv" (dict "src" (get (.Values.secret | default dict) "env") "dst" $settings) -}}
 {{- include "honua.nonEmptyEnv" (dict "src" (get (.Values.config | default dict) "env") "dst" $settings) -}}
+{{- if $gp.databaseSecretRef -}}
+{{- $_ := unset $settings "ConnectionStrings__DefaultConnection" -}}
+{{- end -}}
 {{- range $key, $value := $settings -}}
 {{- if and (hasPrefix "env:" $value) (eq (include "honua.gpJobs.isWorkerCredential" (dict "name" $key "extra" $keys)) "true") -}}
 {{- $target := trim (trimPrefix "env:" $value) -}}
@@ -689,6 +692,9 @@ true
 {{- $_ := set $out $key $value -}}
 {{- end -}}
 {{- end -}}
+{{- if .Values.geoprocessing.kubernetesJobs.databaseSecretRef -}}
+{{- $_ := unset $out "ConnectionStrings__DefaultConnection" -}}
+{{- end -}}
 {{- toJson $out -}}
 {{- end -}}
 
@@ -708,6 +714,9 @@ true
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- if .Values.geoprocessing.kubernetesJobs.databaseSecretRef -}}
+{{- $_ := unset $out "ConnectionStrings__DefaultConnection" -}}
 {{- end -}}
 {{- toJson $out -}}
 {{- end -}}
@@ -845,7 +854,12 @@ true
 {{- end -}}
 {{- end -}}
 {{- $managedKeys := include "honua.managedKeysEnv" . | fromJson -}}
+{{- if eq (dig "workload" "runtimeProfile" "managed" $gp) "native" -}}
 {{- $_ := unset $managedKeys "Operations__SecretChannel__AwsKmsConnectionKeyArn" -}}
+{{- end -}}
+{{- with $gp.databaseSecretRef -}}
+{{- $_ := unset $env "ConnectionStrings__DefaultConnection" -}}
+{{- end -}}
 {{- toJson (mergeOverwrite $env $managedKeys) -}}
 {{- end -}}
 

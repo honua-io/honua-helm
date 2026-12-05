@@ -121,6 +121,7 @@ assert entries == {
     'env.Licensing__Mode': 'Disabled',
     'env.Operations__SecretChannel__KeyRingProvider': 'AwsKms',
     'env.Operations__SecretChannel__AwsKmsKeyArn': 'arn:aws:kms:us-west-2:123456789012:key/11111111-1111-1111-1111-111111111111',
+    'env.Operations__SecretChannel__AwsKmsConnectionKeyArn': 'arn:aws:kms:us-west-2:123456789012:key/22222222-2222-2222-2222-222222222222',
 }, entries
 
 
@@ -222,7 +223,7 @@ entries = workload_entries(legacy)
 assert entries['k8s.node_selector'] == 'kubernetes.io/arch=amd64'
 assert entries['env.ConnectionStrings__DefaultConnection'].startswith('aws:secretsmanager:')
 assert entries['env.Operations__SecretChannel__AwsKmsKeyArn'].startswith('arn:aws:kms:')
-assert 'env.Operations__SecretChannel__AwsKmsConnectionKeyArn' not in entries
+assert entries['env.Operations__SecretChannel__AwsKmsConnectionKeyArn'].startswith('arn:aws:kms:')
 assert entries['env.Licensing__Mode'] == 'Disabled'
 assert entries['env.ASPNETCORE_ENVIRONMENT'] == 'Production'
 assert 'env.HONUA_ADMIN_PASSWORD' not in entries, 'a plain admin password must not reach the Job spec'
@@ -312,7 +313,7 @@ assert not [item for item in byo if item['kind'] in ('Role', 'RoleBinding')]
 assert find(byo, 'ConfigMap', '-gp-kubernetes-jobs')['data'][
     'ControlPlane__Kubernetes__DefaultServiceAccount'] == 'platform-gp'
 assert find(byo, 'Job', '-gp-rbac-check'), 'the RBAC check still verifies a platform-provided binding'
-assert 'named geoprocessing.kubernetesJobs.serviceAccount' in helm(
+assert 'dedicated worker service account' in helm(
     '--set', 'geoprocessing.kubernetesJobs.serviceAccount.create=false',
     '--set-string', 'geoprocessing.kubernetesJobs.serviceAccount.name=', succeeds=False)
 
@@ -334,7 +335,7 @@ no_inherit = helm(
 assert set(workload_entries(no_inherit)) == {
     'k8s.node_selector', 'env.ConnectionStrings__DefaultConnection',
     'env.FileStorage__AwsS3__SecretAccessKey', 'env.Operations__SecretChannel__KeyRingProvider',
-    'env.Operations__SecretChannel__AwsKmsKeyArn'}
+    'env.Operations__SecretChannel__AwsKmsKeyArn', 'env.Operations__SecretChannel__AwsKmsConnectionKeyArn'}
 
 # --- Refusals.
 plain = helm('--set-string', 'geoprocessing.kubernetesJobs.workerEnv.ConnectionStrings__DefaultConnection=Host=db;Password=x',
@@ -384,6 +385,7 @@ assert harness_entries == {
     'k8s.env.ConnectionStrings__DefaultConnection.secretKeyRef': 'honua-runtime:ConnectionStrings__DefaultConnection',
     'env.Operations__SecretChannel__KeyRingProvider': 'AwsKms',
     'env.Operations__SecretChannel__AwsKmsKeyArn': 'arn:aws:kms:us-west-2:123456789012:key/11111111-1111-1111-1111-111111111111',
+    'env.Operations__SecretChannel__AwsKmsConnectionKeyArn': 'arn:aws:kms:us-west-2:123456789012:key/22222222-2222-2222-2222-222222222222',
 }, harness_entries
 assert 'Operations__SecretChannel__AwsKmsConnectionKeyArn' not in worker_config(harness)
 assert not find(harness, 'Secret', '-gp-worker-env')
@@ -402,7 +404,7 @@ harness_full_config = find(harness_full, 'ConfigMap', '-gp-kubernetes-jobs')['da
 assert harness_full_config['ControlPlane__Kubernetes__DefaultEnvFromSecrets__0'] == 'honua-runtime'
 assert harness_full_config['ControlPlane__Kubernetes__DefaultEnvFromConfigMaps__0'] == 'honua-config'
 assert set(workload_entries(harness_full)) == {'env.Licensing__Mode', 'env.Operations__SecretChannel__KeyRingProvider',
-    'env.Operations__SecretChannel__AwsKmsKeyArn'}
+    'env.Operations__SecretChannel__AwsKmsKeyArn', 'env.Operations__SecretChannel__AwsKmsConnectionKeyArn'}
 # Explicit values still win over chart_config_env.
 assert find(helm(*harness_args, '--set-string', 'geoprocessing.kubernetesJobs.serviceAccount.name=other',
                  values=None, namespace='honua-cert'), 'ServiceAccount', 'other')
@@ -448,7 +450,9 @@ print('gp kubernetes jobs render tests passed')
 # Runtime/image pairing must be explicit for native promotion.
 native = helm('--set', 'geoprocessing.kubernetesJobs.workload.runtimeProfile=native',
               '--set', 'geoprocessing.kubernetesJobs.image.repository=local/heavy-worker',
-              '--set', 'geoprocessing.kubernetesJobs.image.tag=dev')
+              '--set', 'geoprocessing.kubernetesJobs.image.tag=dev',
+              '--set', 'geoprocessing.kubernetesJobs.databaseSecretRef.name=worker-postgres',
+              '--set', 'geoprocessing.kubernetesJobs.databaseSecretRef.key=connection')
 assert find(native, 'ConfigMap', '-gp-kubernetes-jobs')['data'][PREFIX + 'RuntimeProfile'] == 'native'
 assert find(on, 'ConfigMap', '-gp-kubernetes-jobs')['data'][PREFIX + 'RuntimeProfile'] == 'managed'
 helm('--set', 'geoprocessing.kubernetesJobs.workload.runtimeProfile=unknown', succeeds=False)

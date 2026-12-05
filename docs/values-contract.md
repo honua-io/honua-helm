@@ -48,7 +48,7 @@ helm upgrade --install honua ./honua \
 | RollingUpdate (explicit, or chosen by the chart when `migrations.job.enabled`) | At least one of `strategy.rollingUpdate.maxSurge` or `strategy.rollingUpdate.maxUnavailable` must be non-zero | `honua/values.schema.json`, `honua/templates/validations.yaml` |
 | Migration Job (`migrations.job.enabled=true`) | No `HONUA_SKIP_MIGRATIONS` in `config.env`/`secret.env`/`extraEnv`; an external database connection (chart-managed PostgreSQL/PostGIS requires an explicit connection-string override); `migrations.job.activeDeadlineSeconds` >= 1. `HONUA_MIGRATE_ONLY` is rejected in user env whether or not the Job is enabled | `honua/values.schema.json`, `honua/templates/validations.yaml` |
 | Deploy target registration (`controlPlane.deployTarget.enabled=true`, the default) | `controlPlane.deployTarget.backend` must be `honua-gitops-kubernetes`; resolved `targetId`/`targetName`/`environment` must be non-empty | `honua/values.schema.json`, `honua/templates/validations.yaml` |
-| GP on Kubernetes Jobs (`geoprocessing.kubernetesJobs.enabled=true`) | In envFrom mode (`envFromServer=true`, Jobs in the release namespace; needs honua-server at or after `bebaada00`, server#5796), workers import a scoped `<fullname>-gp-worker-env` Secret and ConfigMap by default (`environmentScope=worker`, honua-helm#110). These carry no admin password, audit-chain key or other server-only credential. With an existing Secret, workers read `ConnectionStrings__DefaultConnection` (plus `workerSecretKeys`) from it by key, so those keys must exist there. `environmentScope=server` imports the server's runtime Secret, ConfigMap and `extraEnvFrom` whole, as before #110. In legacy mode with a chart-managed Secret, the worker environment must contain `ConnectionStrings__DefaultConnection`; with an existing Secret, the install NOTES warn instead. A literal worker credential (`workerEnv`, or legacy inheritance) must be an `aws:secretsmanager:` or `azure:keyvault:` reference unless `allowInlineWorkerSecrets=true`. `workload.index` must be `>= 2`. Production workers use AWS KMS with a named worker ServiceAccount and ring-key decrypt permission. Reserved `HONUA_*` launch variables are rejected. | `honua/values.schema.json`, `honua/templates/validations.yaml`; the RBAC check runs at install time (`gp-rbac-check` hook) |
+| GP on Kubernetes Jobs (`geoprocessing.kubernetesJobs.enabled=true`) | In envFrom mode (`envFromServer=true`, Jobs in the release namespace; needs honua-server at or after `bebaada00`, server#5796), workers import a scoped `<fullname>-gp-worker-env` Secret and ConfigMap by default (`environmentScope=worker`, honua-helm#110). These carry no admin password, audit-chain key or other server-only credential. With an existing Secret, workers read `ConnectionStrings__DefaultConnection` (plus `workerSecretKeys`) from it by key, so those keys must exist there. `environmentScope=server` imports the server's runtime Secret, ConfigMap and `extraEnvFrom` whole, as before #110. In legacy mode with a chart-managed Secret, the worker environment must contain `ConnectionStrings__DefaultConnection`; with an existing Secret, the install NOTES warn instead. A literal worker credential (`workerEnv`, or legacy inheritance) must be an `aws:secretsmanager:` or `azure:keyvault:` reference unless `allowInlineWorkerSecrets=true`. `workload.index` must be `>= 2`. Production Jobs use AWS KMS with a dedicated worker service account. See [worker permissions](#aws-kms-with-eks-workload-identity) for each runtime profile. Reserved `HONUA_*` launch variables are rejected. | `honua/values.schema.json`, `honua/templates/validations.yaml`; the RBAC check runs at install time (`gp-rbac-check` hook) |
 
 The PostgreSQL subchart is development-only. It does not include PostGIS, so
 production deployments must use an external PostGIS-enabled database and provide
@@ -127,10 +127,14 @@ matching `kms:EncryptionContext:HonuaPurpose` condition. Use
 `Honua.Server.SavedConnection.v1` for saved connections. The saved connection
 context also includes the individual `ConnectionId`. Use EKS workload
 identity for the named accounts and ensure the key policy delegates these
-actions. Enabled geoprocessing Jobs require a named
-`geoprocessing.kubernetesJobs.serviceAccount` with the same scoped wrapping
-permissions. The chart projects the provider and two key identifiers to
-workers.
+actions. Give geoprocessing Jobs a dedicated service account and IAM role.
+The `managed` profile runs the full server binary and requires the same two
+purpose-bound encrypt/decrypt grants as the API. The `native` GDAL profile
+requires only `kms:Decrypt` on the ring ARN with its ring purpose. The chart
+projects only that ARN to the native worker. If the API resolves a cloud
+database secret, set `geoprocessing.kubernetesJobs.databaseSecretRef.name` and
+`.key` to a Kubernetes Secret holding the actual PostgreSQL connection string
+in the Job namespace.
 
 ### Vault Transit with a Kubernetes workload JWT
 

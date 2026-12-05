@@ -77,7 +77,8 @@ def render_once():
     database = decode(app_secret, 'ConnectionStrings__DefaultConnection')
     assert admin.startswith('Aa1!') and len(admin) >= 16
     assert any(not character.isalnum() for character in admin)
-    assert 'Security__ConnectionEncryption__MasterKey' not in app_secret['data']
+    fixture = decode(app_secret, 'Security__ConnectionEncryption__MasterKey')
+    assert len(fixture) >= 32 and fixture != admin
     postgis_secret = next(
         document for document in docs
         if document.get('kind') == 'Secret'
@@ -131,13 +132,20 @@ def render_once():
         rendered = yaml.safe_dump(document)
         assert admin not in rendered
         assert postgis_password not in rendered
-    return admin
+        assert fixture not in rendered and app_secret['data']['Security__ConnectionEncryption__MasterKey'] not in rendered
+    return admin, fixture
 
 
 def main():
     first = render_once()
     second = render_once()
-    assert first != second
+    assert all(left != right for left, right in zip(first, second))
+    for overrides in (
+            ('--set', 'image.digest=sha256:' + '1' * 64),
+            ('--set', 'image.repository=example.invalid/honua'),
+            ('-f', 'honua/ci-values/managed-keys.yaml'),
+            ('--set', 'config.env.ASPNETCORE_ENVIRONMENT=Test')):
+        assert 'Security__ConnectionEncryption__MasterKey' not in render(*overrides), overrides
 
     upgrade_docs = documents(render('--is-upgrade'))
     assert_service_selects_only_server(upgrade_docs)
@@ -219,6 +227,7 @@ def main():
     assert 'wait-for-postgis' not in external.stdout
 
     release = open('.github/workflows/release.yml', encoding='utf-8').read()
+    assert 'honua/values.yaml honua/values-dev.yaml' in release
     assert ".image.digest = strenv(SERVER_IMAGE_DIGEST)" in release
     assert ".image.tag = \"\"" in release
     assert ".image.pullPolicy = \"IfNotPresent\"" in release

@@ -52,6 +52,18 @@
 {{- if or (not (regexMatch $arn $keys.aws.keyRingKeyArn)) (not (regexMatch $arn $keys.aws.connectionKeyArn)) (eq $keys.aws.keyRingKeyArn $keys.aws.connectionKeyArn) -}}
 {{- fail "security.managedKeys.aws requires two distinct immutable KMS key ARNs." -}}
 {{- end -}}
+{{- if eq (include "honua.gpJobs.enabled" .) "true" -}}
+{{- $gp := include "honua.gpJobs.values" . | fromJson -}}
+{{- $worker := include "honua.gpJobs.serviceAccountName" . -}}
+{{- $local := eq (include "honua.gpJobs.namespace" .) .Release.Namespace -}}
+{{- $migration := and (eq (include "honua.migrationsJob.enabled" .) "true") (eq $worker (include "honua.migrationsJob.serviceAccountName" .)) -}}
+{{- if or (not (dig "serviceAccount" "name" "" $gp)) (eq $worker "default") (and $local (or $migration (eq $worker (include "honua.serviceAccountName" .)))) -}}
+{{- fail "security.managedKeys requires a dedicated worker service account for Kubernetes geoprocessing Jobs." -}}
+{{- end -}}
+{{- if and (eq (dig "workload" "runtimeProfile" "managed" $gp) "native") (ne (include "honua.gpJobs.scoped" .) "true") -}}
+{{- fail "Native managed-key workers require environmentScope=worker." -}}
+{{- end -}}
+{{- end -}}
 {{- else -}}
 {{- if eq (include "honua.gpJobs.enabled" .) "true" -}}
 {{- fail "VaultTransit requires a projected workload JWT. Kubernetes geoprocessing Job pods cannot mount it." -}}

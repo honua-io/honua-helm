@@ -281,13 +281,21 @@
 {{- $envFromMode := eq (include "honua.gpJobs.envFromMode" .) "true" -}}
 {{- /* Existing Secrets are opaque at render time. Report missing keys in NOTES. */ -}}
 {{- $required := "ConnectionStrings__DefaultConnection" -}}
-{{- if and (not $envFromMode) .Values.secret.create (not (hasKey $workerEnv $required)) -}}
-{{- fail (printf "geoprocessing.kubernetesJobs: GP Job workers need %s, and the chart cannot project it from a Kubernetes Secret because the server's Job spec carries literal env only. Put an aws:secretsmanager:/azure:keyvault: reference in secret.env.%s (inherited when inheritServerEnvironment is true) or in geoprocessing.kubernetesJobs.workerEnv.%s." $required $required $required) -}}
+{{- if and (not $envFromMode) .Values.secret.create (not $gp.databaseSecretRef) (not (hasKey $workerEnv $required)) -}}
+{{- fail (printf "geoprocessing.kubernetesJobs: GP Job workers need %s. Set databaseSecretRef to a Secret in the Job namespace or supply a worker database connection through workerEnv." $required) -}}
+{{- end -}}
+{{- if and (eq (get $workload "runtimeProfile") "native") (not $gp.databaseSecretRef) -}}
+{{- $connection := get $workerEnv $required -}}
+{{- if and $envFromMode (not (hasKey $workerEnv $required)) -}}
+{{- $config := include "honua.gpJobs.workerConfigData" . | fromJson -}}
+{{- $secret := include "honua.gpJobs.workerSecretData" . | fromJson -}}
+{{- $connection = coalesce (get $secret $required) (get $config $required) -}}
+{{- end -}}
+{{- if or (eq (include "honua.isSecretReference" $connection) "true") (hasPrefix "env:" (trim (toString $connection))) -}}
+{{- fail "The native worker needs a resolved PostgreSQL connection string. Set geoprocessing.kubernetesJobs.databaseSecretRef to a Secret containing the connection string in the Job namespace." -}}
+{{- end -}}
 {{- end -}}
 {{- $sa := get $gp "serviceAccount" | default dict -}}
-{{- if and (eq (include "honua.managedKeysProvider" .) "AwsKms") (or (not (get $sa "name")) (eq (get $sa "name") "default")) -}}
-{{- fail "AWS KMS requires a named geoprocessing.kubernetesJobs.serviceAccount with access to decrypt the managed data-protection key ring." -}}
-{{- end -}}
 {{- if and (not (eq (toString (ternary true (get $sa "create") (not (hasKey $sa "create")))) "true")) (not (trim (toString (default "" (get $sa "name"))))) -}}
 {{- fail "geoprocessing.kubernetesJobs.serviceAccount.name is required when geoprocessing.kubernetesJobs.serviceAccount.create is false." -}}
 {{- end -}}

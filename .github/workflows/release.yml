@@ -166,9 +166,9 @@ jobs:
           yq -i '.appVersion = strenv(APP_VERSION)' honua/Chart.yaml
           # Pin the packaged chart to the digest that was just verified. A tag
           # alone is mutable; pullPolicy Always would re-resolve it.
-          yq -i '.image.digest = strenv(SERVER_IMAGE_DIGEST)' honua/values.yaml
-          yq -i '.image.tag = ""' honua/values.yaml
-          yq -i '.image.pullPolicy = "IfNotPresent"' honua/values.yaml
+          for values in honua/values.yaml honua/values-dev.yaml; do
+            yq -i '.image.digest = strenv(SERVER_IMAGE_DIGEST) | .image.tag = "" | .image.pullPolicy = "IfNotPresent"' "${values}"
+          done
           echo "--- Chart.yaml after stamp ---"
           yq '.' honua/Chart.yaml
           echo "--- values.yaml image block after stamp ---"

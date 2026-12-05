@@ -96,27 +96,12 @@ chart packages stamp `image.digest`, clear `image.tag`, and set
 
 ## Redis removed
 
-Honua Server no longer uses Redis: jobs, coordination and caches run on
-PostgreSQL. The chart therefore no longer requires `ConnectionStrings__redis`
-(for `MultiNode`, geoprocessing on Kubernetes Jobs, or anything else), no
-longer checks Redis in the preflight hook, and no longer deploys a Redis.
-This needs a Honua Server image from the 2026.1 rc.2 candidate (`532565b`) or
-later. An older image still uses Redis: keep supplying `ConnectionStrings__redis`
-yourself, run your own Redis, and for geoprocessing on Kubernetes Jobs add
-`geoprocessing.kubernetesJobs.workerSecretKeys: [ConnectionStrings__redis]`.
-
-Before upgrading:
-
-- Remove the `redis` block from your values. `redis.enabled: true` fails
-  render with a message that says so.
-- Drop `ConnectionStrings__redis` from your runtime Secret and
-  `geoprocessing.kubernetesJobs.workerEnv` when convenient. A current server
-  ignores it, and the scoped worker Secret no longer includes it.
-
-With the chart-managed Redis enabled before, the upgrade deletes its
-Deployment, Service, Secret and PersistentVolumeClaim. Nothing in Honua reads
-that data. An external Redis you ran only for Honua can be retired after the
-upgrade.
+Honua stores jobs, coordination state and persistent cache entries in PostgreSQL.
+Remove the `redis` values block and `ConnectionStrings__redis` from server and
+worker configuration. The chart rejects `redis.enabled: true`. The upgrade
+removes the former chart-managed Redis Deployment, Service, Secret and
+PersistentVolumeClaim. An external Redis instance dedicated to Honua can be
+retired after the upgrade.
 
 ## Chart 0.2.0 Upgrade Notes
 
@@ -218,8 +203,7 @@ documented contract with empty required secret placeholders; use
 ## Install/Upgrade/Rollback Smoke
 
 CI runs a cluster-backed smoke path in `.github/workflows/ci.yml`. It creates a
-kind cluster, starts PostGIS and Redis services (the pinned smoke images
-predate the PostgreSQL job store), installs
+kind cluster, starts PostGIS, installs
 `honua/ci-values/upgrade-base.yaml`, runs `helm test`, upgrades with
 `honua/ci-values/upgrade-target.yaml`, runs `helm test` again, rolls back to
 revision 1, and captures Helm history, NOTES, release-info ConfigMap output,
