@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Out-of-band migration smoke (migrations.job.enabled) against a kind cluster
-# that already runs the PostGIS and Redis fixtures from ci.yml.
+# that already runs the PostGIS fixture from ci.yml.
 #
 # A fresh release on its own database is installed and then upgraded with the
 # migration Job enabled. Each phase must show:
@@ -45,6 +45,7 @@ fail() {
   printf '### Migration-job smoke\n\nFAILED: %s\n' "$*" >> "$summary_file"
   exit 1
 }
+[[ "$database" =~ ^[a-z][a-z0-9_]{0,62}$ ]] || fail "database must be a lowercase PostgreSQL identifier"
 mkdir -p "$evidence"
 
 ghcr_token() { curl -fsS "https://ghcr.io/token?scope=repository:${repository_path}:pull" | jq -r .token; }
@@ -138,29 +139,23 @@ echo "migration-job smoke image: ${source} ${repository}@${digest} (${reason})"
 kubectl exec -n "$namespace" deployment/honua-postgis -- psql -U honua -d honua -v ON_ERROR_STOP=1 \
   -c "drop database if exists ${database}" -c "create database ${database}"
 
-connection="Host=honua-postgis;Port=5432;Database=${database};Username=honua;Password=ci-password"
-
-# With Redis on, the pinned server turns on the durable operation secret channel and
-# refuse to start without a key-ring certificate. Generate a disposable one
-# outside the evidence directory and pass it through the runtime Secret, as the
-# GP Kubernetes Jobs smoke does (never as a command-line literal). The key is
-# throwaway and lives only for this kind cluster.
-keyring_dir="$(mktemp -d)"
-chmod 700 "$keyring_dir"
-trap 'rm -rf "$keyring_dir"' EXIT
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=migrate-job-smoke' \
-  -keyout "$keyring_dir/key.pem" -out "$keyring_dir/cert.pem" 2>/dev/null
-openssl pkcs12 -export -passout pass: -inkey "$keyring_dir/key.pem" \
-  -in "$keyring_dir/cert.pem" -out "$keyring_dir/keyring.pfx"
-base64 -w0 "$keyring_dir/keyring.pfx" > "$keyring_dir/keyring.b64"
+# Identify the credential contract of the selected release from its immutable
+# OCI source revision. Only the historical implementation consumes a raw key.
+provider_files="$(gh api "repos/${repository_path}/contents/src/Honua.Db/Postgres/Features/Security?ref=${revision}" --jq '.[].name')" \
+  || fail "could not read the credential contract of server revision ${revision}"
+historical=false
+if grep -Fxq ConnectionEncryptionService.cs <<< "$provider_files"; then historical=true; fi
+fixture_secret="${release}-smoke-runtime"
+python3 scripts/create-smoke-runtime-secret.py "$fixture_secret" "$namespace" "$database" "$historical" \
+  | kubectl apply --server-side -f -
 
 common=(-n "$namespace" --wait --timeout 15m
   -f honua/ci-values/upgrade-base.yaml
   --set image.repository="$repository" --set image.tag= --set image.digest="$digest" --set image.pullPolicy=IfNotPresent
-  --set-string secret.env.ConnectionStrings__DefaultConnection="$connection"
+  --set secret.create=false --set-string secret.name="$fixture_secret"
+  --set secret.env.ConnectionStrings__DefaultConnection=null --set secret.env.HONUA_ADMIN_PASSWORD=null
   --set-string config.env.Public__BaseUrl="http://${fullname}"
-  --set-string config.env.Operations__SecretChannel__KeyRingCertificatePkcs12=env:MIGRATE_SMOKE_KEYRING_PFX
-  --set-file secret.env.MIGRATE_SMOKE_KEYRING_PFX="$keyring_dir/keyring.b64"
+  --set-string config.env.ASPNETCORE_ENVIRONMENT=Development
   --set migrations.job.enabled=true)
 
 check_phase() {
@@ -195,7 +190,9 @@ check_phase() {
   kubectl get configmap "${fullname}-release-info" -n "$namespace" -o jsonpath='{.data.HONUA_RELEASE_ID}' | grep -qx "$release_id" \
     || fail "${phase}: release-info does not name ${release_id}"
   kubectl rollout status "deployment/$fullname" -n "$namespace" --timeout=5m | tee "$dir/rollout-status.txt"
-  helm test "$release" -n "$namespace" --logs --timeout 5m | tee "$dir/helm-test.log"
+  helm test "$release" -n "$namespace" --timeout 5m | tee "$dir/helm-test.log"
+  kubectl logs -n "$namespace" "pod/${fullname}-test-connection" > "$dir/helm-test-connection.log"
+  kubectl logs -n "$namespace" "job/${fullname}-preflight-license-status" > "$dir/helm-test-license.log"
   jq -n --arg phase "$phase" --argjson summary "$summary" --arg revision "$expected_revision" \
     '{phase:$phase,deploymentRevision:$revision,strategy:"RollingUpdate",skipMigrations:true,migrateOnly:$summary}' > "$dir/result.json"
 }

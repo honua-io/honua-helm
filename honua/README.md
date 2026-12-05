@@ -23,14 +23,12 @@ helm registry login ghcr.io
 helm upgrade --install honua oci://ghcr.io/honua-io/charts/honua --version X.Y.Z \
   --set config.env.ASPNETCORE_ENVIRONMENT="Development" \
   --set secret.env.ConnectionStrings__DefaultConnection="Host=postgres;Database=honua;Username=honua;Password=honua" \
-  --set secret.env.HONUA_ADMIN_PASSWORD="ExampleAdminPassword1!" \
-  --set secret.env.Security__ConnectionEncryption__MasterKey="example-connection-encryption-master-key"
+  --set secret.env.HONUA_ADMIN_PASSWORD="ExampleAdminPassword1!"
 ```
 
 The chart enforces its values contract at render time, so the install above sets
 all required secrets: `HONUA_ADMIN_PASSWORD` must be at least 16 characters with
-upper/lower/digit/special, and `Security__ConnectionEncryption__MasterKey` must
-be at least 32 characters. `ASPNETCORE_ENVIRONMENT=Development` keeps this a
+upper/lower/digit/special. `ASPNETCORE_ENVIRONMENT=Development` keeps this a
 minimal evaluation install. For production, install from `values-prod.yaml` with
 a pinned image (see [Production example](#production-example)).
 
@@ -74,9 +72,10 @@ helm test honua
 
 The development overlay pins the 2026.1 candidate server image by digest and
 starts a chart-managed PostGIS database (pgrouting, pinned by digest).
-`secret.generateCredentials` fills the admin password, connection
-master key, and database passwords at install time and reuses the live Secret
-on upgrade. Do not point this overlay at production data.
+`secret.generateCredentials` fills the admin and database passwords at install time and reuses the live Secret
+on upgrade. The checkout's pinned development image also gets a generated connection-encryption
+key in its Kubernetes Secret. Packaged charts use their verified release image for this overlay.
+Use the overlay with disposable data.
 
 For direct installs with external data services, the default preflight hook
 checks the configured PostgreSQL/PostGIS host before the Deployment
@@ -202,12 +201,14 @@ The `honua-prod-runtime` Secret must contain:
 - `ConnectionStrings__DefaultConnection`
 - `HONUA_ADMIN_PASSWORD` with at least 16 characters, including uppercase,
   lowercase, digit, and special characters
-- `Security__ConnectionEncryption__MasterKey` with at least 32 characters
+
+Supply a `managed-keys.yaml` file with `security.managedKeys` and the named
+workload ServiceAccount. See [Managed wrapping keys](../docs/values-contract.md#managed-wrapping-keys).
 
 ```bash
 helm repo add bitnami https://charts.bitnami.com/bitnami
 helm dependency build honua
-helm upgrade --install honua honua -f honua/values-prod.yaml -f customer-prod.yaml
+helm upgrade --install honua honua -f honua/values-prod.yaml -f customer-prod.yaml -f managed-keys.yaml
 ```
 
 ## External PostGIS database (recommended for production)
@@ -236,8 +237,7 @@ helm upgrade --install honua honua \
   --set postgresql.auth.username=honua \
   --set postgresql.auth.password=honua \
   --set postgresql.auth.database=honua \
-  --set secret.env.HONUA_ADMIN_PASSWORD="ExampleAdminPassword1!" \
-  --set secret.env.Security__ConnectionEncryption__MasterKey="example-connection-encryption-master-key"
+  --set secret.env.HONUA_ADMIN_PASSWORD="ExampleAdminPassword1!"
 ```
 
 The dev-only PostgreSQL subchart example runs in `Development`.
@@ -629,6 +629,7 @@ discovers the API server, token and CA in-cluster.
 | `envFromServer` | `true` | `ControlPlane:Kubernetes:DefaultEnvFrom{Secrets,ConfigMaps}`: every Job imports its environment through `envFrom`. Needs honua-server at or after `bebaada00` (server#5796). See below. |
 | `environmentScope` | `worker` | `worker`: Jobs get only the settings a worker needs; server-only credentials are withheld (honua-helm#110). `server`: Jobs import the server's runtime Secret, ConfigMap and `extraEnvFrom` whole (the behaviour before #110). See below. |
 | `workerSecretKeys` | `[]` | Extra server credential names forwarded to workers in the `worker` scope. |
+| `databaseSecretRef` | unset | Secret `name` and `key` in the Job namespace containing the resolved PostgreSQL connection string. Overrides the inherited worker database setting. |
 | `workerExtraEnvFrom` | `[]` | `envFrom` sources (the `extraEnvFrom` shape) for workers only, in the `worker` scope. |
 | `inheritServerEnvironment` | `true` | Copies the server's environment into the worker as literal env (see below). |
 | `workerEnv` | `{}` | Extra literal worker env. Wins over `envFrom`. An empty value clears the variable. |
@@ -673,11 +674,11 @@ geoprocessing:
 ### Local harness
 
 `scripts/gp-kubernetes-jobs-smoke.sh` runs against a disposable kind cluster with
-PostGIS in its namespace (the CI workflow provisions it, plus the Redis the
-pinned, older server image still reports through). It
+PostGIS in its namespace and an ephemeral LocalStack KMS endpoint. It
 requires a completed Job, successful OGC status, a numerical output oracle,
 Secret-backed configuration, and a failing RBAC check after permission removal.
-It generates and cleans up an ephemeral Production key-ring certificate.
+It creates distinct wrapping keys for the ring and saved connections and uses a
+production-mode server and worker that support managed custody.
 `HONUA_IMAGE_DIGEST` pins the server image. For a promoted heavy worker, also set
 `HONUA_GP_RUNTIME_PROFILE=native` and `HONUA_GP_WORKER_REPOSITORY` plus either
 `HONUA_GP_WORKER_DIGEST` or `HONUA_GP_WORKER_TAG`. Native mode converts two CSV
@@ -687,11 +688,14 @@ the assigned-operation entry point delivered by honua-server#6065.
 
 ### Worker environment and secrets
 
-A worker composes the same services as the server, so it needs the same
-database and the connection-encryption master key. Outside Development and
-Test it also needs the operation key-ring certificate. It does not serve HTTP, authenticate admins or verify the audit
-chain, so it does not need the admin password, the audit-chain key or the OIDC
-signing keys.
+Workers connect to the same database as the server and decrypt Data Protection
+ring entries using their workload identity. Production Kubernetes Job workers
+use AWS KMS with a dedicated worker service account and IAM role. A
+`managed` Job runs the full server and uses `kms:Encrypt` and `kms:Decrypt` on
+both the ring and saved-connection keys, each restricted to its own purpose.
+A `native` GDAL Job uses only `kms:Decrypt` on the ring key. If the API uses a
+cloud secret reference for PostgreSQL, give the native worker a Kubernetes
+Secret containing the resolved connection string through `databaseSecretRef`.
 
 #### Scope (`environmentScope`)
 
@@ -704,8 +708,6 @@ them either.
 The worker credentials are:
 
 - `ConnectionStrings__DefaultConnection`;
-- `Security__ConnectionEncryption__*` (the master key);
-- `Operations__SecretChannel__*` (the operation key ring);
 - `Licensing__*` and `FileStorage__*`;
 - every name in `workerSecretKeys`.
 
@@ -727,10 +729,10 @@ The runtime Secret is a credential store, so its entries are allowlisted
 rather than filtered.
 
 With an existing runtime Secret (`secret.create: false`, `secret.name`), the
-chart cannot read or filter it. The worker takes
-`ConnectionStrings__DefaultConnection`,
-`Security__ConnectionEncryption__MasterKey` and each `workerSecretKeys` name
-from it by key, as `k8s.env.<NAME>.secretKeyRef` workload parameters. Those keys
+chart cannot read or filter it. By default, the worker takes
+`ConnectionStrings__DefaultConnection` and each `workerSecretKeys` name
+from it by key. Set `databaseSecretRef` to take the database from a separate
+Secret in the Job namespace. The chart sends these references as `k8s.env.<NAME>.secretKeyRef` workload parameters. Those keys
 must exist in the Secret, or the Job pod cannot start. A key the worker already
 gets from `config.env` or `workerEnv` is skipped. An existing ConfigMap
 (`config.name` with `config.create: false`) is imported whole, because the
@@ -785,14 +787,17 @@ in the Job object, the durable job record or the server logs. This covers:
 - an existing Secret, such as the release harness's `honua-runtime`, read by
   key in the `worker` scope or whole in the `server` scope.
 
-None of these needs a cloud secret reference any more. Neither the job
-ServiceAccount nor the server's Role needs any Secret permission, because the
-kubelet resolves the Secret.
+The kubelet resolves Kubernetes Secret references for the server and jobs.
+If the chart sets `config.env.Licensing__TrustedKeysSecretRef`, the chart forwards
+the reference to the GP worker through its scoped ConfigMap. With AWS Secrets
+Manager, both workload identities need `secretsmanager:GetSecretValue` on the
+trust-map secret ARN.
 
 A few values are copied as literals, because the Deployment sets them directly
 rather than through `envFrom`:
 
 - `Licensing__Mode` and `Licensing__Edition`;
+- the managed key-ring provider and its immutable key ARN;
 - the OTLP endpoint and protocol;
 - a `licensing.licenseSecretRef`, which travels as a
   `k8s.env.Licensing__LicenseContent.secretKeyRef` parameter rather than as a
@@ -810,8 +815,7 @@ An empty `workerEnv` value renders an empty literal, which clears that
 variable in the worker.
 
 **With an older server image:** an image older than `bebaada00` ignores
-`DefaultEnvFrom*`, and its workers start with no database or master-key
-settings. The chart cannot tell the server version from an image
+`DefaultEnvFrom*`, and its workers start with no database settings. The chart cannot tell the server version from an image
 digest, so it does not detect this case. The install NOTES state the
 requirement. For an older server, set `envFromServer: false`.
 
@@ -853,16 +857,8 @@ The chart refuses to render when:
   "Credential" means `ConnectionStrings__*`, or any name containing password,
   master key, API key, token, PKCS#12, secret key, private key, license
   content or the audit-chain key. A literal would be written into the Job.
-- The worker would see `Operations__SecretChannel__KeyRingCertificatePath`.
-  Job pods cannot mount the file. Supply
-  `Operations__SecretChannel__KeyRingCertificatePkcs12` instead, either in the
-  runtime Secret or as a reference. Then clear the path with
-  `workerEnv.Operations__SecretChannel__KeyRingCertificatePath: ""`. In envFrom
-  mode the chart checks `config.env` and the chart-managed `secret.env`. It
-  cannot see inside an existing Secret.
 - In legacy mode only: the chart manages the Secret and the worker lacks
-  `ConnectionStrings__DefaultConnection` or
-  `Security__ConnectionEncryption__MasterKey`. With an existing Secret, the
+  `ConnectionStrings__DefaultConnection`. With an existing Secret, the
   install NOTES print a warning instead.
 
 The `HONUA_*` launch variables are reserved. Both the chart and the server
@@ -878,7 +874,7 @@ The honua-iac `aws-eks` module provides a Preview deployment path for GP on
 Kubernetes Job runners with a PostGIS datastore. This is not a required
 2026.1 rc.2 certification cell. It creates:
 
-- RDS PostGIS, optional ElastiCache (when `redis_enabled` is `true`; defaults to `false`), and the Secrets Manager entries;
+- RDS PostGIS and the Secrets Manager entries;
 - two workload IAM roles, `server` and `gp-job`.
 
 It creates no Kubernetes objects. This chart owns the service accounts and the
@@ -893,7 +889,8 @@ Job RBAC.
 | `gp_job_service_account_name` | `geoprocessing.kubernetesJobs.serviceAccount.name` |
 | `gp_job_service_account_annotations` | `geoprocessing.kubernetesJobs.serviceAccount.annotations` |
 | `gp_job_image` | Leave empty to run the chart's server image. Otherwise set `geoprocessing.kubernetesJobs.image.*`. |
-| `chart_config_env` | `config.env`, as is. It holds no credentials. It carries `ControlPlane__Kubernetes__{DefaultNamespace,DefaultServiceAccount,DefaultImage}`, the CORS origins, the operation policy rules and operator secret references (key ring, audit-chain key). When the matching `geoprocessing.kubernetesJobs` value is empty, the chart takes the Job namespace, service account name and image from those `ControlPlane__Kubernetes__*` entries, so the ServiceAccount and RBAC it renders match what the server is told. `config.env` loads after the chart's own ConfigMap, so its entries win on the server. |
+| `chart_managed_keys` | `security.managedKeys`. Supply two retained AWS KMS key ARNs to the module. |
+| `chart_config_env` | `config.env`, as is. It holds no credentials. It carries `ControlPlane__Kubernetes__{DefaultNamespace,DefaultServiceAccount,DefaultImage}`, the CORS origins, the operation policy rules and operator secret references such as the audit-chain key. When the matching `geoprocessing.kubernetesJobs` value is empty, the chart takes the Job namespace, service account name and image from those `ControlPlane__Kubernetes__*` entries, so the ServiceAccount and RBAC it renders match what the server is told. `config.env` loads after the chart's own ConfigMap, so its entries win on the server. |
 | `honua_server_environment` | The complete environment: `chart_config_env` plus the credential references. In envFrom mode, the workers read credentials from the same runtime Secret as the server. That can be the chart-managed `secret.env` (plain values or references) or an existing Secret (`secret.create=false`, as the release harness does), so no worker-specific wiring is needed. In legacy mode, put the references in `secret.env` or `geoprocessing.kubernetesJobs.workerEnv`. |
 | `gp_job_data_bucket_arn` | The IAM roles grant the worker and server S3 access. Set the server's storage settings in `config.env`; the worker inherits them. |
 | `workload_identity_mode` | `pod_identity` (the default): no annotations. The EKS Pod Identity associations name the service accounts, so the names must match. `irsa`: copy the `*_service_account_annotations` outputs. Both `annotations` values are optional and default to `{}`. |
@@ -906,8 +903,12 @@ secret:
   env:
     ConnectionStrings__DefaultConnection: "aws:secretsmanager:<db_connection arn>"
     HONUA_ADMIN_PASSWORD: "aws:secretsmanager:<admin_password arn>"
-    Security__ConnectionEncryption__MasterKey: "aws:secretsmanager:<master_key arn>"
-    Operations__SecretChannel__KeyRingCertificatePkcs12: "aws:secretsmanager:<key ring arn>"
+security:
+  managedKeys:
+    provider: AwsKms
+    aws:
+      keyRingKeyArn: "<retained KMS key ARN for the Data Protection ring>"
+      connectionKeyArn: "<separate retained KMS key ARN for saved connections>"
 geoprocessing:
   kubernetesJobs:
     enabled: true
@@ -1007,12 +1008,12 @@ Instead of chart-managed secrets, reference a pre-existing Kubernetes secret:
 ```yaml
 secret:
   create: false
-  name: my-honua-secret   # Must contain ConnectionStrings__DefaultConnection, HONUA_ADMIN_PASSWORD, and Security__ConnectionEncryption__MasterKey
+  name: my-honua-secret   # Must contain ConnectionStrings__DefaultConnection and HONUA_ADMIN_PASSWORD
 ```
 
 You may also set `secret.create=false` and provide only `extraEnvFrom` sources.
 In that mode the referenced sources must expose `ConnectionStrings__DefaultConnection`,
-`HONUA_ADMIN_PASSWORD` and `Security__ConnectionEncryption__MasterKey`.
+and `HONUA_ADMIN_PASSWORD`.
 
 For example, another controller can own the Secret while the chart consumes it
 through `extraEnvFrom`:
@@ -1028,9 +1029,7 @@ extraEnvFrom:
 With `preflight.enabled=true`, the preflight Job reads the same external Secret
 and `extraEnvFrom` sources and fails if `ConnectionStrings__DefaultConnection`
 or `HONUA_ADMIN_PASSWORD` are missing, if `HONUA_ADMIN_PASSWORD` does not meet
-production strength rules, or if
-`Security__ConnectionEncryption__MasterKey` is missing or shorter than 32
-characters.
+production strength rules.
 
 ## Key values
 

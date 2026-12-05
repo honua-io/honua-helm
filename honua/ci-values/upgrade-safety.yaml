@@ -26,3 +26,7 @@ controlPlane:
     - connectionId: in-cluster-prometheus
       baseUrl: http://prometheus.monitoring.svc:9090
       allowPrivateNetworks: true
+
+config:
+  env:
+    ASPNETCORE_ENVIRONMENT: "Test"

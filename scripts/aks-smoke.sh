@@ -27,6 +27,7 @@
 #     --namespace honua \
 #     --image-tag v0.3.1-aot \
 #     [--image-digest sha256:<64hex>] \
+#     --managed-keys-values /path/to/managed-keys.yaml \
 #     [--install-values honua/ci-values/aks-smoke-install.yaml] \
 #     [--upgrade-values honua/ci-values/aks-smoke-upgrade.yaml] \
 #     [--set key=value ...] \
@@ -51,6 +52,7 @@ RELEASE="honua"
 NAMESPACE="honua"
 INSTALL_VALUES="${CHART_DIR}/ci-values/aks-smoke-install.yaml"
 UPGRADE_VALUES="${CHART_DIR}/ci-values/aks-smoke-upgrade.yaml"
+MANAGED_KEYS_VALUES=""
 IMAGE_REPO="ghcr.io/honua-io/honua-server"
 IMAGE_TAG=""
 IMAGE_DIGEST=""
@@ -76,6 +78,7 @@ while [ $# -gt 0 ]; do
     --namespace) NAMESPACE="$2"; shift 2 ;;
     --install-values) INSTALL_VALUES="$2"; shift 2 ;;
     --upgrade-values) UPGRADE_VALUES="$2"; shift 2 ;;
+    --managed-keys-values) MANAGED_KEYS_VALUES="$2"; shift 2 ;;
     --image-repo) IMAGE_REPO="$2"; shift 2 ;;
     --image-tag) IMAGE_TAG="$2"; shift 2 ;;
     --image-digest) IMAGE_DIGEST="$2"; shift 2 ;;
@@ -97,6 +100,11 @@ done
 [ -d "${CHART_DIR}" ] || die "chart directory not found: ${CHART_DIR}"
 [ -f "${INSTALL_VALUES}" ] || die "install values not found: ${INSTALL_VALUES}"
 [ -f "${UPGRADE_VALUES}" ] || die "upgrade values not found: ${UPGRADE_VALUES}"
+if [ "${DRY_RUN}" = "true" ] && [ -z "${MANAGED_KEYS_VALUES}" ]; then
+  MANAGED_KEYS_VALUES="${CHART_DIR}/ci-values/managed-keys.yaml"
+fi
+[ -n "${MANAGED_KEYS_VALUES}" ] && [ -r "${MANAGED_KEYS_VALUES}" ] \
+  || die "--managed-keys-values requires a readable workload identity and managed custody values file"
 command -v helm >/dev/null 2>&1 || die "helm is required on PATH"
 
 if [ -z "${EVIDENCE_DIR}" ]; then
@@ -153,6 +161,7 @@ build_set_args() {
 }
 
 mapfile -t SET_ARGS < <(build_set_args)
+SET_ARGS=(-f "${MANAGED_KEYS_VALUES}" "${SET_ARGS[@]}")
 
 # --------------------------------------------------------------------------- #
 # Evidence header (filled progressively).
@@ -255,12 +264,10 @@ if [ "${CREATE_RUNTIME_SECRET}" = "true" ]; then
   SECRET_NAME="${RUNTIME_SECRET_NAME:-honua-aks-runtime}"
   : "${HONUA_DB_CONNECTION:?--create-runtime-secret requires HONUA_DB_CONNECTION env}"
   : "${HONUA_ADMIN_PASSWORD:?--create-runtime-secret requires HONUA_ADMIN_PASSWORD env}"
-  : "${HONUA_MASTER_KEY:?--create-runtime-secret requires HONUA_MASTER_KEY env}"
   echo "+ creating runtime Secret ${SECRET_NAME} (values not logged)" | tee -a "${LOG}"
   kubectl create secret generic "${SECRET_NAME}" -n "${NAMESPACE}" \
     --from-literal=ConnectionStrings__DefaultConnection="${HONUA_DB_CONNECTION}" \
     --from-literal=HONUA_ADMIN_PASSWORD="${HONUA_ADMIN_PASSWORD}" \
-    --from-literal=Security__ConnectionEncryption__MasterKey="${HONUA_MASTER_KEY}" \
     --dry-run=client -o yaml | kubectl apply -f - >>"${LOG}" 2>&1
 fi
 
@@ -271,7 +278,7 @@ run_tee helm install "${RELEASE}" "${CHART_DIR}" -n "${NAMESPACE}" \
   --wait --timeout "${TIMEOUT}" \
   || die "helm install failed"
 
-run helm test "${RELEASE}" -n "${NAMESPACE}" --logs --timeout "${TIMEOUT}" \
+run helm test "${RELEASE}" -n "${NAMESPACE}" --timeout "${TIMEOUT}" \
   | tee "${EVIDENCE_DIR}/healthcheck-install.log" \
   || die "post-install helm test (readiness health check) failed"
 
@@ -282,7 +289,7 @@ run_tee helm upgrade "${RELEASE}" "${CHART_DIR}" -n "${NAMESPACE}" \
   --wait --timeout "${TIMEOUT}" \
   || die "helm upgrade failed"
 
-run helm test "${RELEASE}" -n "${NAMESPACE}" --logs --timeout "${TIMEOUT}" \
+run helm test "${RELEASE}" -n "${NAMESPACE}" --timeout "${TIMEOUT}" \
   | tee "${EVIDENCE_DIR}/healthcheck-upgrade.log" \
   || die "post-upgrade helm test (readiness health check) failed"
 
@@ -290,7 +297,7 @@ run helm test "${RELEASE}" -n "${NAMESPACE}" --logs --timeout "${TIMEOUT}" \
 echo "== Rollback smoke ==" | tee -a "${LOG}"
 run_tee helm rollback "${RELEASE}" 1 -n "${NAMESPACE}" --wait --timeout "${TIMEOUT}" \
   || die "helm rollback failed"
-run helm test "${RELEASE}" -n "${NAMESPACE}" --logs --timeout "${TIMEOUT}" \
+run helm test "${RELEASE}" -n "${NAMESPACE}" --timeout "${TIMEOUT}" \
   | tee "${EVIDENCE_DIR}/healthcheck-rollback.log" \
   || die "post-rollback helm test failed"
 

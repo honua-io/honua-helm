@@ -166,9 +166,9 @@ jobs:
           yq -i '.appVersion = strenv(APP_VERSION)' honua/Chart.yaml
           # Pin the packaged chart to the digest that was just verified. A tag
           # alone is mutable; pullPolicy Always would re-resolve it.
-          yq -i '.image.digest = strenv(SERVER_IMAGE_DIGEST)' honua/values.yaml
-          yq -i '.image.tag = ""' honua/values.yaml
-          yq -i '.image.pullPolicy = "IfNotPresent"' honua/values.yaml
+          for values in honua/values.yaml honua/values-dev.yaml; do
+            yq -i '.image.digest = strenv(SERVER_IMAGE_DIGEST) | .image.tag = "" | .image.pullPolicy = "IfNotPresent"' "${values}"
+          done
           echo "--- Chart.yaml after stamp ---"
           yq '.' honua/Chart.yaml
           echo "--- values.yaml image block after stamp ---"
@@ -326,11 +326,10 @@ jobs:
             echo "helm upgrade --install honua oci://ghcr.io/honua-io/charts/honua --version ${CHART_VERSION} \\"
             echo "  --set config.env.ASPNETCORE_ENVIRONMENT=\"Development\" \\"
             echo "  --set secret.env.ConnectionStrings__DefaultConnection=\"Host=postgres;Database=honua;Username=honua;Password=honua\" \\"
-            echo "  --set secret.env.HONUA_ADMIN_PASSWORD=\"ExampleAdminPassword1!\" \\"
-            echo "  --set secret.env.Security__ConnectionEncryption__MasterKey=\"example-connection-encryption-master-key\""
+            echo "  --set secret.env.HONUA_ADMIN_PASSWORD=\"ExampleAdminPassword1!\""
             echo "\`\`\`"
             echo ""
-            echo "The chart enforces its values contract: \`HONUA_ADMIN_PASSWORD\` must be 16+ chars (upper/lower/digit/special) and \`Security__ConnectionEncryption__MasterKey\` 32+ chars. The snippet above uses \`ASPNETCORE_ENVIRONMENT=Development\` for a minimal evaluation install; production deployments should use \`values-prod.yaml\` with a pinned image."
+            echo "The chart enforces its values contract: \`HONUA_ADMIN_PASSWORD\` must be 16+ chars (upper/lower/digit/special). The snippet above uses \`ASPNETCORE_ENVIRONMENT=Development\` for a minimal evaluation install. Production deployments require managed key custody and a pinned image."
             echo ""
             echo "### Changes (${range_label})"
             echo ""

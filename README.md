@@ -45,7 +45,7 @@ helm test honua
 
 The dev overlay is self-contained: the digest-pinned 2026.1 candidate server image, chart-managed
 PostGIS (the customer-install pgrouting pin), and
-`ASPNETCORE_ENVIRONMENT=Development`. Admin, master-key, and database
+`ASPNETCORE_ENVIRONMENT=Development`. Admin and database
 passwords are generated at install into Secrets and are not in the values file.
 Read them back with `kubectl get secret` if you need them. Do not use this
 overlay for real data. Readiness at `/healthz/ready` signals that startup and
@@ -61,7 +61,9 @@ Every install must provide (via chart-managed `secret.env.*` or an existing Secr
 
 - `ConnectionStrings__DefaultConnection` — PostGIS connection string
 - `HONUA_ADMIN_PASSWORD` — at least 16 chars with upper/lower/digit/special
-- `Security__ConnectionEncryption__MasterKey` — at least 32 chars
+
+Production installs also require `security.managedKeys` and the corresponding workload
+identity. Use separate wrapping keys for the Data Protection ring and saved connections.
 
 Common tunables: `ingress.*` (host, TLS, class), `image.tag`/`image.digest` (pin a
 `vX.Y.Z-aot` tag or digest in production; the `latest-aot` default is dev-only),

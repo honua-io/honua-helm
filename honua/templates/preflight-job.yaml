@@ -135,7 +135,7 @@ spec:
                 return 1
               }
 
-              for var in ConnectionStrings__DefaultConnection HONUA_ADMIN_PASSWORD Security__ConnectionEncryption__MasterKey; do
+              for var in ConnectionStrings__DefaultConnection HONUA_ADMIN_PASSWORD; do
                 eval "value=\${$var:-}"
                 if [ -z "$value" ]; then
                   fail "missing required environment variable ${var}"
@@ -176,10 +176,6 @@ spec:
                   fail "HONUA_ADMIN_PASSWORD must contain at least one special character"
                   ;;
               esac
-              fi
-
-              if [ "${#Security__ConnectionEncryption__MasterKey}" -lt {{ include "honua.minMasterKeyLength" . }} ]; then
-                fail "Security__ConnectionEncryption__MasterKey must be at least {{ include "honua.minMasterKeyLength" . }} characters long"
               fi
 
               if is_secret_reference "${ConnectionStrings__DefaultConnection}"; then

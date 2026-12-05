@@ -117,7 +117,7 @@ There is no separate unit-test framework. "Tests" are the `helm lint` /
 - **Validations** (`templates/validations.yaml`) — `fail`-based guards that
   reject invalid configs (e.g. RollingUpdate with zero rollout budget, digest +
   `pullPolicy: Always`, empty image identity, weak `HONUA_ADMIN_PASSWORD`,
-  short `Security__ConnectionEncryption__MasterKey`, a leftover `redis.enabled`).
+  missing `security.managedKeys`, a leftover `redis.enabled`).
 - **Other**: `service.yaml`, `ingress.yaml`, `hpa.yaml`, `serviceaccount.yaml`,
   `NOTES.txt`.
 
@@ -145,8 +145,8 @@ RELEASING.md               Release runbook (chart cuts, versioning, OCI publish)
   baseline `values.yaml` leaves required runtime secrets empty. Always pass an
   overlay or ci-values file.
 - Required secret env keys: `ConnectionStrings__DefaultConnection`,
-  `HONUA_ADMIN_PASSWORD` (>=16 chars, mixed case + digit + special),
-  and `Security__ConnectionEncryption__MasterKey` (>=32 chars).
+  `HONUA_ADMIN_PASSWORD` (>=16 chars, mixed case + digit + special).
+  Production requires `security.managedKeys` and workload identity.
 - `image.tag` defaults to `latest-aot` (dev-only). Release CI stamps the verified
   server image digest, clears `image.tag`, and sets `image.pullPolicy` to
   `IfNotPresent`. `image.pullPolicy` must be `IfNotPresent` or `Never` when

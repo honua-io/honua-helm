@@ -18,16 +18,16 @@ for `honua-io/honua-helm#2`.
 helm repo add bitnami https://charts.bitnami.com/bitnami
 helm dependency build honua
 jq empty honua/values.schema.json
-helm lint honua
+helm lint honua -f honua/ci-values/managed-keys.yaml
 helm lint honua -f honua/ci-values/base.yaml
 helm lint honua -f honua/values-dev.yaml
-helm lint honua -f honua/values-stage.yaml
-helm lint honua -f honua/values-prod.yaml
+helm lint honua -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml
+helm lint honua -f honua/values-prod.yaml -f honua/ci-values/managed-keys.yaml --set image.tag=v0.0.0-aot
 helm template honua ./honua -f honua/ci-values/base.yaml
 helm template honua-dev ./honua -f honua/values-dev.yaml
-helm template honua-stage ./honua -f honua/values-stage.yaml
-helm template honua-prod ./honua -f honua/values-prod.yaml
-helm template honua-stage ./honua -f honua/values-stage.yaml --is-upgrade
+helm template honua-stage ./honua -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml
+helm template honua-prod ./honua -f honua/values-prod.yaml -f honua/ci-values/managed-keys.yaml --set image.tag=v0.0.0-aot
+helm template honua-stage ./honua -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml --is-upgrade
 ```
 
 Result: schema parse passed; all five lint runs reported `0 chart(s) failed`;

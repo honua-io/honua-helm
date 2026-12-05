@@ -76,10 +76,10 @@ jobs:
       - name: Lint environment overlays
         run: |
           helm lint honua -f honua/values-dev.yaml
-          helm lint honua -f honua/values-stage.yaml
+          helm lint honua -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml
           # values-prod.yaml intentionally clears image.tag so a from-checkout
           # install must supply an immutable pin; lint with a representative pin.
-          helm lint honua -f honua/values-prod.yaml --set image.tag=v0.0.0-aot
+          helm lint honua -f honua/values-prod.yaml -f honua/ci-values/managed-keys.yaml --set image.tag=v0.0.0-aot
 
       - name: Render templates (base)
         run: helm template honua ./honua -f honua/ci-values/base.yaml > /tmp/honua-rendered-base.yaml
@@ -107,8 +107,8 @@ jobs:
       - name: Render templates (environment overlays)
         run: |
           helm template honua-dev ./honua -f honua/values-dev.yaml > /tmp/honua-rendered-dev.yaml
-          helm template honua-stage ./honua -f honua/values-stage.yaml > /tmp/honua-rendered-stage.yaml
-          helm template honua-prod ./honua -f honua/values-prod.yaml --set image.tag=v0.0.0-aot > /tmp/honua-rendered-prod.yaml
+          helm template honua-stage ./honua -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml > /tmp/honua-rendered-stage.yaml
+          helm template honua-prod ./honua -f honua/values-prod.yaml -f honua/ci-values/managed-keys.yaml --set image.tag=v0.0.0-aot > /tmp/honua-rendered-prod.yaml
 
       - name: Assert development quick start uses the candidate image digest
         run: |
@@ -118,17 +118,17 @@ jobs:
 
       - name: Render staged upgrade path
         run: |
-          helm template honua-stage ./honua -f honua/values-stage.yaml --is-upgrade > /tmp/honua-rendered-stage-upgrade.yaml
+          helm template honua-stage ./honua -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml --is-upgrade > /tmp/honua-rendered-stage-upgrade.yaml
 
       - name: Lint AKS smoke overlays
         run: |
-          helm lint honua -f honua/ci-values/aks-smoke-install.yaml
-          helm lint honua -f honua/ci-values/aks-smoke-upgrade.yaml
+          helm lint honua -f honua/ci-values/aks-smoke-install.yaml -f honua/ci-values/managed-keys.yaml
+          helm lint honua -f honua/ci-values/aks-smoke-upgrade.yaml -f honua/ci-values/managed-keys.yaml
 
       - name: Render AKS smoke overlays (install + upgrade path)
         run: |
-          helm template honua ./honua -f honua/ci-values/aks-smoke-install.yaml > /tmp/honua-rendered-aks-install.yaml
-          helm template honua ./honua --is-upgrade -f honua/ci-values/aks-smoke-upgrade.yaml > /tmp/honua-rendered-aks-upgrade.yaml
+          helm template honua ./honua -f honua/ci-values/aks-smoke-install.yaml -f honua/ci-values/managed-keys.yaml > /tmp/honua-rendered-aks-install.yaml
+          helm template honua ./honua --is-upgrade -f honua/ci-values/aks-smoke-upgrade.yaml -f honua/ci-values/managed-keys.yaml > /tmp/honua-rendered-aks-upgrade.yaml
 
       - name: Render templates (ingress hosts empty)
         run: helm template honua ./honua -f honua/ci-values/ingress-empty.yaml > /tmp/honua-rendered-ingress-empty.yaml
@@ -144,7 +144,7 @@ jobs:
 
       - name: Verify geoprocessing on Kubernetes Jobs rendering
         run: |
-          helm lint honua -f honua/ci-values/gp-kubernetes-jobs.yaml
+          helm lint honua -f honua/ci-values/gp-kubernetes-jobs.yaml -f honua/ci-values/managed-keys.yaml
           python3 scripts/test-gp-kubernetes-jobs.py
 
       # NetworkPolicy, GP Job admission policy, stage digest pin and the
@@ -155,7 +155,7 @@ jobs:
       - name: Prove the chart neither requires nor deploys Redis
         run: |
           set -euo pipefail
-          helm template honua ./honua -f honua/values-prod.yaml \
+          helm template honua ./honua -f honua/values-prod.yaml -f honua/ci-values/managed-keys.yaml \
             --set-string image.tag=v1.0.0-aot > /tmp/honua-rendered-prod.yaml
           for rendered in /tmp/honua-rendered-prod.yaml /tmp/honua-rendered-base.yaml /tmp/honua-rendered-rolling-update.yaml; do
             if grep -qi 'redis' "$rendered"; then
@@ -337,7 +337,7 @@ jobs:
           grep -q 'honua.io/chart-version:' /tmp/honua-rendered-base.yaml
           grep -q 'honua.io/app-version:' /tmp/honua-rendered-base.yaml
           grep -q 'HONUA_IMAGE_REFERENCE:' /tmp/honua-rendered-base.yaml
-          grep -q 'Security__ConnectionEncryption__MasterKey:' /tmp/honua-rendered-base.yaml
+          ! grep -q 'Security__ConnectionEncryption__MasterKey:' /tmp/honua-rendered-base.yaml
           grep -q 'readiness.contract=/healthz/ready returns success after Honua startup and migrations are complete' /tmp/honua-rendered-base.yaml
 
           # Deploy target registration is on by default and must be truthful:
@@ -522,7 +522,7 @@ jobs:
       - name: Validate prod overlay requires an explicit image pin
         run: |
           set +e
-          helm template honua-prod ./honua -f honua/values-prod.yaml \
+          helm template honua-prod ./honua -f honua/values-prod.yaml -f honua/ci-values/managed-keys.yaml \
             > /tmp/honua-rendered-prod-unpinned.yaml 2>&1
           status=$?
           set -e
@@ -702,11 +702,15 @@ jobs:
           grep -q 'type: Recreate' "${base}"
 
           for overlay in honua/ci-values/base.yaml honua/values-dev.yaml honua/values-stage.yaml; do
-            helm template honua ./honua -f "${overlay}" --set migrations.job.enabled=true \
+            key_values=()
+            if [[ "${overlay}" == honua/values-stage.yaml ]]; then
+              key_values=(-f honua/ci-values/managed-keys.yaml)
+            fi
+            helm template honua ./honua -f "${overlay}" "${key_values[@]}" --set migrations.job.enabled=true \
               --set-string secret.env.ConnectionStrings__DefaultConnection='Host=postgres;Port=5432;Database=honua;Username=honua;Password=ci-password' \
               > /tmp/honua-rendered-migrate.yaml
           done
-          helm template honua ./honua -f honua/values-prod.yaml --set image.tag=v1.2.3-aot --set migrations.job.enabled=true \
+          helm template honua ./honua -f honua/values-prod.yaml -f honua/ci-values/managed-keys.yaml --set image.tag=v1.2.3-aot --set migrations.job.enabled=true \
             > /tmp/honua-rendered-migrate-prod.yaml
           helm template honua ./honua -f honua/ci-values/base.yaml -f honua/ci-values/upgrade-safety.yaml \
             -f honua/ci-values/migrations-job.yaml > /tmp/honua-rendered-migrate.yaml
@@ -846,22 +850,16 @@ jobs:
             exit 1
           fi
 
-      - name: Validate connection encryption master key guard fails invalid config
+      - name: Require managed custody for production
         run: |
-          set +e
-          helm template honua ./honua \
-            -f honua/ci-values/base.yaml \
-            --set secret.env.Security__ConnectionEncryption__MasterKey=short \
-            > /tmp/honua-rendered-master-key-invalid.yaml 2>&1
-          status=$?
-          set -e
-          if [[ "${status}" -eq 0 ]]; then
-            echo "Expected short Security__ConnectionEncryption__MasterKey render to fail."
-            cat /tmp/honua-rendered-master-key-invalid.yaml
+          set -euo pipefail
+          if helm template honua ./honua -f honua/values-prod.yaml --set image.tag=v0.0.0-aot \
+            > /tmp/honua-rendered-missing-managed-keys.yaml 2>&1; then
+            echo "Expected production without managed custody to fail render."
             exit 1
           fi
-          grep -q "Security__ConnectionEncryption__MasterKey must be at least 32 characters long" \
-            /tmp/honua-rendered-master-key-invalid.yaml
+          grep -Fq "security.managedKeys.provider is required outside Development and Test" \
+            /tmp/honua-rendered-missing-managed-keys.yaml
 
       # Each fixture is 16+ characters so it clears the length check and isolates
       # exactly one complexity rule; assert the specific failure message so the
@@ -1019,72 +1017,12 @@ jobs:
           echo "PostGIS did not become ready."
           exit 1
 
-      # The pinned smoke server images predate the PostgreSQL job store and
-      # still use Redis, which the chart itself no longer requires or deploys.
-      - name: Start Redis
-        run: |
-          set -euo pipefail
-
-          cat <<'YAML' | kubectl apply -n honua-smoke -f -
-          apiVersion: apps/v1
-          kind: Deployment
-          metadata:
-            name: honua-redis
-            labels:
-              app.kubernetes.io/name: honua-redis
-          spec:
-            replicas: 1
-            selector:
-              matchLabels:
-                app.kubernetes.io/name: honua-redis
-            template:
-              metadata:
-                labels:
-                  app.kubernetes.io/name: honua-redis
-              spec:
-                containers:
-                  - name: redis
-                    image: redis:7-alpine
-                    args:
-                      - redis-server
-                      - --appendonly
-                      - "no"
-                      - --save
-                      - ""
-                      - --requirepass
-                      - ci-redis-password
-                    ports:
-                      - containerPort: 6379
-          ---
-          apiVersion: v1
-          kind: Service
-          metadata:
-            name: honua-redis
-          spec:
-            selector:
-              app.kubernetes.io/name: honua-redis
-            ports:
-              - name: redis
-                port: 6379
-                targetPort: 6379
-          YAML
-
-          kubectl rollout status deployment/honua-redis -n honua-smoke --timeout=180s
-          for i in {1..60}; do
-            if kubectl exec deployment/honua-redis -n honua-smoke -- redis-cli -h 127.0.0.1 --no-auth-warning -a ci-redis-password ping | grep -q PONG; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "Redis did not become ready."
-          exit 1
-
       - name: Install, upgrade, test, and rollback
         env:
-          # Server 9f2f16a (server#4725), publisher run 34692125246: amd64
+          # Server 532565b, publisher run 44069870471: amd64 PostgreSQL job store.
           # AOT -> JIT -> AOT keeps distinct imageIDs and Disabled licensing.
-          HONUA_IMAGE_DIGEST_A: sha256:51a3fac496dc2e422646603f8675c7517dadad13b1263909fe73c65fd29b445d
-          HONUA_IMAGE_DIGEST_B: sha256:62a3d0b42a9087cba79065944f5956bf2fd4af4bb130b7533e06f1a36b2eb14e
+          HONUA_IMAGE_DIGEST_A: sha256:dbfd0cb4e3eecf2342f466d62a58d2abdc0f33daac6d2deb57f3d975d186efab
+          HONUA_IMAGE_DIGEST_B: sha256:5634572e5374e653b5125a1a452eacd050ecfe69232da0dab515095d6974ec53
         run: |
           set -euo pipefail
           scripts/distinct-digest-smoke.sh
@@ -1179,7 +1117,9 @@ jobs:
             -f honua/values-dev.yaml \
             --wait --timeout 15m
           kubectl rollout status deployment/honua-honua-postgis -n honua-dev --timeout=180s
-          helm test honua --namespace honua-dev --logs --timeout 15m
+          helm test honua --namespace honua-dev --timeout 15m
+          kubectl logs -n honua-dev pod/honua-honua-test-connection
+          kubectl logs -n honua-dev job/honua-honua-preflight-license-status
 
       - name: Capture quick start evidence
         if: always()
@@ -1204,6 +1144,7 @@ jobs:
 
   gp-kubernetes-jobs-smoke:
     name: GP on Kubernetes Jobs kind smoke
+    if: ${{ vars.HONUA_MANAGED_KEYS_SMOKE_IMAGE_DIGEST != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1278,70 +1219,9 @@ jobs:
           echo "PostGIS did not become ready."
           exit 1
 
-      # The pinned smoke server images predate the PostgreSQL job store and
-      # still use Redis, which the chart itself no longer requires or deploys.
-      - name: Start Redis
-        run: |
-          set -euo pipefail
-
-          cat <<'YAML' | kubectl apply -n honua-smoke -f -
-          apiVersion: apps/v1
-          kind: Deployment
-          metadata:
-            name: honua-redis
-            labels:
-              app.kubernetes.io/name: honua-redis
-          spec:
-            replicas: 1
-            selector:
-              matchLabels:
-                app.kubernetes.io/name: honua-redis
-            template:
-              metadata:
-                labels:
-                  app.kubernetes.io/name: honua-redis
-              spec:
-                containers:
-                  - name: redis
-                    image: redis:7-alpine
-                    args:
-                      - redis-server
-                      - --appendonly
-                      - "no"
-                      - --save
-                      - ""
-                      - --requirepass
-                      - ci-redis-password
-                    ports:
-                      - containerPort: 6379
-          ---
-          apiVersion: v1
-          kind: Service
-          metadata:
-            name: honua-redis
-          spec:
-            selector:
-              app.kubernetes.io/name: honua-redis
-            ports:
-              - name: redis
-                port: 6379
-                targetPort: 6379
-          YAML
-
-          kubectl rollout status deployment/honua-redis -n honua-smoke --timeout=180s
-          for i in {1..60}; do
-            if kubectl exec deployment/honua-redis -n honua-smoke -- redis-cli -h 127.0.0.1 --no-auth-warning -a ci-redis-password ping | grep -q PONG; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "Redis did not become ready."
-          exit 1
-
       - name: Install with GP on Kubernetes Jobs and dispatch geometry.buffer
         env:
-          # Includes assigned workers and envFrom launch configuration.
-          HONUA_IMAGE_DIGEST: sha256:dcf3296f17a456a876c23133fae50b5b32628d4ec710e8bdab58f57d2394d750
+          HONUA_IMAGE_DIGEST: ${{ vars.HONUA_MANAGED_KEYS_SMOKE_IMAGE_DIGEST }}
           HONUA_GP_REQUIRE_COMPLETION: "true"
           HONUA_GP_SERVER_ENVFROM: "true"
         run: scripts/gp-kubernetes-jobs-smoke.sh

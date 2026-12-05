@@ -2,7 +2,6 @@ secret:
   env:
     ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=honua;Username=honua;Password=ci-password"
     HONUA_ADMIN_PASSWORD: "CiAdminPassword1!"
-    Security__ConnectionEncryption__MasterKey: "ci-connection-encryption-master-key-00000001"
 # Autoscaling (horizontal scale-out) is only coherent under MultiNode mode, which
 # also requires a shared cloud FileStorage provider at runtime.
 # This overlay intentionally leaves targetMemoryUtilizationPercentage unset to
@@ -10,6 +9,7 @@ secret:
 # metric only.
 config:
   env:
+    ASPNETCORE_ENVIRONMENT: "Test"
     Deployment__Mode: "MultiNode"
 autoscaling:
   enabled: true

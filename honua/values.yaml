@@ -366,6 +366,22 @@ affinity: {}
 # (Security__RequestSecretReferences__<List>__<n>). Server images that predate
 # the setting ignore these variables.
 security:
+  # Managed custody for operation key-ring XML and saved connection secrets.
+  # Select AwsKms or VaultTransit after provisioning two separate wrapping keys
+  # and binding the named workload service account to their use.
+  managedKeys:
+    provider: ""
+    aws:
+      keyRingKeyArn: ""
+      connectionKeyArn: ""
+    vault:
+      address: ""
+      transitMount: transit
+      keyRingKey: ""
+      connectionKey: ""
+      authMount: jwt
+      role: ""
+      audience: vault
   requestSecretReferences:
     # Exact environment variable names a request may name as env:NAME
     # (case-sensitive), e.g. ["HONUA_IMPORT_GEOSERVICES_TOKEN"].
@@ -459,24 +475,20 @@ config:
     ASPNETCORE_ENVIRONMENT: "Production"
     ASPNETCORE_URLS: "http://+:8080"
 
-# Chart-managed Secret. When secret.create=true, HONUA_ADMIN_PASSWORD and
-# Security__ConnectionEncryption__MasterKey are required. Non-development
-# deployments also require ConnectionStrings__DefaultConnection unless the
-# PostgreSQL subchart or chart-managed PostGIS derives it. Empty strings are omitted before validation.
+# Chart-managed Secret. When secret.create=true, supply HONUA_ADMIN_PASSWORD.
+# Supply ConnectionStrings__DefaultConnection unless the PostgreSQL subchart
+# or chart-managed PostGIS derives it. Empty strings are omitted before validation.
 # When secret.create=false, provide secret.name or at least one extraEnvFrom
 # source that supplies the required runtime variables.
 secret:
   create: true
   name: ""
-  # Development only. When true, empty admin password, master key, and
-  # chart-managed PostGIS password are generated at install and reused
-  # from the live Secret on upgrade. Refused when ASPNETCORE_ENVIRONMENT is
-  # Production. Never commit the generated values.
+  # Development and Test only. Generate empty admin and chart-managed PostGIS
+  # passwords at install and reuse them from the live Secret on upgrade.
   generateCredentials: false
   env:
     ConnectionStrings__DefaultConnection: ""
     HONUA_ADMIN_PASSWORD: ""
-    Security__ConnectionEncryption__MasterKey: ""
 
 # Additional container environment and source references for platform-managed
 # values such as CSI Secret Store, External Secrets Operator, or Downward API.
@@ -736,7 +748,7 @@ controlPlane:
 #   * Worker environment: with envFromServer (the default) every Job
 #     imports its environment through envFrom. By default it is scoped to what
 #     a worker needs (environmentScope: worker, honua-helm#110): the same
-#     database, master key, key ring, licensing and file storage as the
+#     database, key-ring access, licensing and file storage as the
 #     server, but not the admin password, audit-chain key or other server-only
 #     credentials. This needs a honua-server image at or after bebaada00
 #     (server#5796). Older
@@ -842,11 +854,10 @@ geoprocessing:
     #       azure:keyvault: reference);
     #     - the Secret holds only the worker credentials from the chart-managed
     #       runtime Secret: ConnectionStrings__DefaultConnection,
-    #       Security__ConnectionEncryption__*,
-    #       Operations__SecretChannel__*, Licensing__*, FileStorage__* and
+    #       Licensing__*, FileStorage__* and
     #       workerSecretKeys.
     #     With an existing Secret (secret.create=false) the worker takes the
-    #     database and master key (plus workerSecretKeys) from it by key
+    #     database and workerSecretKeys from it by key
     #     (secretKeyRef), so those keys must exist in it. extraEnvFrom sources
     #     are not imported; list worker sources in workerExtraEnvFrom.
     #     The admin password, audit-chain key, OIDC signing keys and other
@@ -861,6 +872,9 @@ geoprocessing:
     # reference target. Each is forwarded from config.env / secret.env, or by
     # key from an existing Secret.
     workerSecretKeys: []
+    # Optional Secret in the Job namespace with the resolved Npgsql connection
+    # string. The kubelet projects this key in place of the inherited database.
+    databaseSecretRef: null
     # envFrom sources for the workers only (environmentScope=worker), in the
     # extraEnvFrom shape: secretRef/configMapRef name plus optional prefix.
     workerExtraEnvFrom: []

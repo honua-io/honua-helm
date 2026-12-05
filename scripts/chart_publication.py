@@ -332,14 +332,15 @@ def stamp(chart_dir, request):
                DIGEST=request['serverImageDigest'],
                IMAGE=f"{REGISTRY}/{SERVER_REPOSITORY}@{request['serverImageDigest']}",
                REVISION=request['sourceRevision'])
-    for path, expression in (
-            ('Chart.yaml', '.version = strenv(VERSION) | .appVersion = strenv(VERSION)'
-                           ' | .annotations."honua.io/server-image" = strenv(IMAGE)'
-                           ' | .annotations."honua.io/server-image-digest" = strenv(DIGEST)'
-                           ' | .annotations."honua.io/source-revision" = strenv(REVISION)'),
-            ('values.yaml', '.image.repository = "ghcr.io/honua-io/honua-server" | .image.tag = ""'
-                            ' | .image.digest = strenv(DIGEST) | .image.pullPolicy = "IfNotPresent"')):
-        subprocess.run(['yq', '-i', expression, os.path.join(chart_dir, path)], check=True, env=env)
+    chart_expression = ('.version = strenv(VERSION) | .appVersion = strenv(VERSION)'
+                        ' | .annotations."honua.io/server-image" = strenv(IMAGE)'
+                        ' | .annotations."honua.io/server-image-digest" = strenv(DIGEST)'
+                        ' | .annotations."honua.io/source-revision" = strenv(REVISION)')
+    subprocess.run(['yq', '-i', chart_expression, os.path.join(chart_dir, 'Chart.yaml')], check=True, env=env)
+    image_expression = ('.image.repository = "ghcr.io/honua-io/honua-server" | .image.tag = ""'
+                        ' | .image.digest = strenv(DIGEST) | .image.pullPolicy = "IfNotPresent"')
+    for name in ('values.yaml', 'values-dev.yaml'):
+        subprocess.run(['yq', '-i', image_expression, os.path.join(chart_dir, name)], check=True, env=env)
 
 
 def binding(chart, values):

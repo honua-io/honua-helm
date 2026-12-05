@@ -261,6 +261,16 @@
             },
             "envFromServer": { "type": "boolean", "description": "Import the server's runtime Secret and ConfigMap into every Job through envFrom (honua-server >= bebaada00, server#5796)." },
             "environmentScope": { "type": "string", "enum": ["worker", "server"], "description": "worker (default): Jobs get only the settings a worker needs (honua-helm#110). server: Jobs import the server's runtime Secret, ConfigMap and extraEnvFrom sources whole." },
+            "databaseSecretRef": {
+              "type": ["object", "null"],
+              "description": "Kubernetes Secret and key holding a resolved PostgreSQL connection string in the worker Job namespace.",
+              "additionalProperties": false,
+              "required": ["name", "key"],
+              "properties": {
+                "name": { "type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" },
+                "key": { "type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[A-Za-z0-9._-]+$" }
+              }
+            },
             "workerSecretKeys": {
               "type": "array",
               "description": "Extra server credential names forwarded to workers when environmentScope=worker.",
@@ -383,6 +393,59 @@
       "type": "object",
       "description": "Server security policy settings rendered as Deployment environment variables.",
       "properties": {
+        "managedKeys": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "",
+                "AwsKms",
+                "VaultTransit"
+              ]
+            },
+            "aws": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "keyRingKeyArn": {
+                  "type": "string"
+                },
+                "connectionKeyArn": {
+                  "type": "string"
+                }
+              }
+            },
+            "vault": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "transitMount": {
+                  "type": "string"
+                },
+                "keyRingKey": {
+                  "type": "string"
+                },
+                "connectionKey": {
+                  "type": "string"
+                },
+                "authMount": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "audience": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
         "requestSecretReferences": {
           "type": "object",
           "description": "Allowlist for request-supplied secret references (Security:RequestSecretReferences). Deny-by-default: empty lists permit nothing.",
@@ -875,7 +938,7 @@
         },
         "generateCredentials": {
           "type": "boolean",
-          "description": "Development only. Generate empty admin, master-key, and PostGIS credentials at install and reuse them from the live Secret on upgrade. Refused when ASPNETCORE_ENVIRONMENT is Production."
+          "description": "Development and Test only. Generate empty admin and PostGIS credentials at install and reuse them from the live Secret on upgrade."
         },
         "env": {
           "type": "object",
@@ -884,9 +947,6 @@
               "type": "string"
             },
             "HONUA_ADMIN_PASSWORD": {
-              "type": "string"
-            },
-            "Security__ConnectionEncryption__MasterKey": {
               "type": "string"
             }
           }

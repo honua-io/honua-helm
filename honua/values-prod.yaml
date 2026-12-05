@@ -1,8 +1,9 @@
 # Production overlay for customer-operated deployments.
-# Pair this file with a site-specific override for DNS, TLS, image.tag, secret
-# name, and provider-specific ingress annotations. The runtime secret must
-# contain ConnectionStrings__DefaultConnection, HONUA_ADMIN_PASSWORD, and
-# Security__ConnectionEncryption__MasterKey.
+# Pair this file with a site-specific override for DNS, TLS, image identity,
+# the Secret name, and provider-specific ingress annotations. Set
+# security.managedKeys for server images with managed key custody. Supply
+# ConnectionStrings__DefaultConnection and HONUA_ADMIN_PASSWORD in the
+# runtime Secret. See docs/values-contract.md for the workload identity setup.
 #
 # This overlay ships a single-instance deployment (replicaCount: 1,
 # Deployment__Mode=SingleInstance) so it is internally consistent and works out

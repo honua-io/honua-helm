@@ -60,7 +60,8 @@ Required runtime environment keys:
 - `ConnectionStrings__DefaultConnection`
 - `HONUA_ADMIN_PASSWORD` with at least 16 characters, including uppercase,
   lowercase, digit, and special characters
-- `Security__ConnectionEncryption__MasterKey` with at least 32 characters
+- A managed key provider with distinct retained keys for the ring and saved connections.
+  See [Managed wrapping keys](values-contract.md#managed-wrapping-keys).
 
 For chart-managed secrets, Helm validates required runtime keys through
 template guards during rendering. For existing-secret mode, Helm validates that
@@ -95,27 +96,12 @@ chart packages stamp `image.digest`, clear `image.tag`, and set
 
 ## Redis removed
 
-Honua Server no longer uses Redis: jobs, coordination and caches run on
-PostgreSQL. The chart therefore no longer requires `ConnectionStrings__redis`
-(for `MultiNode`, geoprocessing on Kubernetes Jobs, or anything else), no
-longer checks Redis in the preflight hook, and no longer deploys a Redis.
-This needs a Honua Server image from the 2026.1 rc.2 candidate (`532565b`) or
-later. An older image still uses Redis: keep supplying `ConnectionStrings__redis`
-yourself, run your own Redis, and for geoprocessing on Kubernetes Jobs add
-`geoprocessing.kubernetesJobs.workerSecretKeys: [ConnectionStrings__redis]`.
-
-Before upgrading:
-
-- Remove the `redis` block from your values. `redis.enabled: true` fails
-  render with a message that says so.
-- Drop `ConnectionStrings__redis` from your runtime Secret and
-  `geoprocessing.kubernetesJobs.workerEnv` when convenient. A current server
-  ignores it, and the scoped worker Secret no longer includes it.
-
-With the chart-managed Redis enabled before, the upgrade deletes its
-Deployment, Service, Secret and PersistentVolumeClaim. Nothing in Honua reads
-that data. An external Redis you ran only for Honua can be retired after the
-upgrade.
+Honua stores jobs, coordination state and persistent cache entries in PostgreSQL.
+Remove the `redis` values block and `ConnectionStrings__redis` from server and
+worker configuration. The chart rejects `redis.enabled: true`. The upgrade
+removes the former chart-managed Redis Deployment, Service, Secret and
+PersistentVolumeClaim. An external Redis instance dedicated to Honua can be
+retired after the upgrade.
 
 ## Chart 0.2.0 Upgrade Notes
 
@@ -194,9 +180,9 @@ helm dependency build honua
 
 helm lint honua -f honua/ci-values/base.yaml
 helm lint honua -f honua/values-dev.yaml
-helm lint honua -f honua/values-stage.yaml
+helm lint honua -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml
 # values-prod.yaml clears image.tag to force an explicit pin; supply one (or --set image.digest=...) to lint/template it.
-helm lint honua -f honua/values-prod.yaml --set image.tag=v0.0.0-aot
+helm lint honua -f honua/values-prod.yaml -f honua/ci-values/managed-keys.yaml --set image.tag=v0.0.0-aot
 
 helm template honua ./honua -f honua/ci-values/base.yaml
 helm template honua ./honua -f honua/ci-values/digest.yaml
@@ -204,9 +190,9 @@ helm template honua ./honua -f honua/ci-values/rolling-update.yaml
 helm template honua ./honua -f honua/ci-values/postgresql.yaml
 helm template honua ./honua --is-upgrade -f honua/ci-values/postgresql.yaml
 helm template honua-dev ./honua -f honua/values-dev.yaml
-helm template honua-stage ./honua -f honua/values-stage.yaml
-helm template honua-prod ./honua -f honua/values-prod.yaml --set image.tag=v0.0.0-aot
-helm template honua-stage ./honua -f honua/values-stage.yaml --is-upgrade
+helm template honua-stage ./honua -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml
+helm template honua-prod ./honua -f honua/values-prod.yaml -f honua/ci-values/managed-keys.yaml --set image.tag=v0.0.0-aot
+helm template honua-stage ./honua -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml --is-upgrade
 ```
 
 These commands prove the chart contract renders and the staged install/upgrade
@@ -217,15 +203,14 @@ documented contract with empty required secret placeholders; use
 ## Install/Upgrade/Rollback Smoke
 
 CI runs a cluster-backed smoke path in `.github/workflows/ci.yml`. It creates a
-kind cluster, starts PostGIS and Redis services (the pinned smoke images
-predate the PostgreSQL job store), installs
+kind cluster, starts PostGIS, installs
 `honua/ci-values/upgrade-base.yaml`, runs `helm test`, upgrades with
 `honua/ci-values/upgrade-target.yaml`, runs `helm test` again, rolls back to
 revision 1, and captures Helm history, NOTES, release-info ConfigMap output,
 events, and pod state as evidence.
 
 The historical ticket #2 install/upgrade smoke also requires a Kubernetes
-cluster. For a disposable local API-acceptance smoke, use k3d:
+cluster. The following disposable k3d exercise checks Kubernetes API acceptance with render fixture ARNs. A runtime smoke requires a reachable database and matching managed keys and workload identity.
 
 ```bash
 cluster="honua-helm-smoke"
@@ -235,11 +220,10 @@ k3d cluster create "$cluster" --agents 0 --wait --timeout 180s
 kubectl create namespace "$namespace"
 kubectl -n "$namespace" create secret generic honua-stage-runtime \
   --from-literal=ConnectionStrings__DefaultConnection='Host=postgis.internal;Database=honua;Username=honua;Password=smoke' \
-  --from-literal=HONUA_ADMIN_PASSWORD='SmokeAdminPassword1!' \
-  --from-literal=Security__ConnectionEncryption__MasterKey='smoke-connection-encryption-master-key-0001'
+  --from-literal=HONUA_ADMIN_PASSWORD='SmokeAdminPassword1!'
 
-helm upgrade --install honua-stage ./honua -n "$namespace" -f honua/values-stage.yaml --wait=false --timeout 2m
-helm upgrade --install honua-stage ./honua -n "$namespace" -f honua/values-stage.yaml --set podLabels.smokeRun=upgrade --wait=false --timeout 2m
+helm upgrade --install honua-stage ./honua -n "$namespace" -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml --wait=false --timeout 2m
+helm upgrade --install honua-stage ./honua -n "$namespace" -f honua/values-stage.yaml -f honua/ci-values/managed-keys.yaml --set podLabels.smokeRun=upgrade --wait=false --timeout 2m
 helm status honua-stage -n "$namespace"
 kubectl get deployment,service,ingress,hpa -n "$namespace"
 
