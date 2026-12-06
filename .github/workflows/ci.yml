@@ -61,6 +61,11 @@ jobs:
           python3 -m pip install --require-hashes -r scripts/requirements-tests.txt
           python3 scripts/test-licensing-contract.py
 
+      - name: Verify Studio transcript signing and hybrid TLS ingress contract
+        run: |
+          helm lint honua -f honua/ci-values/base.yaml -f honua/ci-values/managed-keys.yaml -f honua/ci-values/transcript-signing.yaml
+          python3 scripts/test-transcript-signing.py
+
       # Job-level runner/steps/env/job contexts abort the run with zero jobs.
       - name: Reject release workflow expressions GitHub cannot start
         run: python3 scripts/test-release-workflow-startup.py

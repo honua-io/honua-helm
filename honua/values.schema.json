@@ -446,6 +446,21 @@
             }
           }
         },
+        "transcriptSigning": {
+          "type": "object",
+          "description": "Opt-in AWS KMS ML-DSA-65 Studio transcript signer identity and immutable KMS key ARN (StudioAiProxy:TranscriptSigning).",
+          "additionalProperties": false,
+          "properties": {
+            "keyId": {
+              "type": "string",
+              "description": "Stable public manifest key ID (1-128 letters, digits, dots, underscores, or hyphens)."
+            },
+            "keyArn": {
+              "type": "string",
+              "description": "Full immutable AWS KMS key ARN (never an alias)."
+            }
+          }
+        },
         "requestSecretReferences": {
           "type": "object",
           "description": "Allowlist for request-supplied secret references (Security:RequestSecretReferences). Deny-by-default: empty lists permit nothing.",

@@ -200,6 +200,10 @@ spec:
             - name: HONUA_SKIP_MIGRATIONS
               value: "true"
             {{- end }}
+            {{- range $name, $value := (include "honua.transcriptSigningEnv" . | fromJson) }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
             {{- /* Telemetry connection auth header values come only from an
                    existing Secret; the non-secret fields are in the
                    deploy-target ConfigMap. */}}

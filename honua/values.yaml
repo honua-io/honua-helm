@@ -382,6 +382,13 @@ security:
       authMount: jwt
       role: ""
       audience: vault
+  # Opt-in AWS KMS ML-DSA-65 signing key for Studio AI model transcripts
+  # (StudioAiProxy:TranscriptSigning). Leave both fields empty when transcript
+  # signing is disabled. When configured, bind the named server serviceAccount
+  # to kms:GetPublicKey and kms:Sign (restricted to ML_DSA_SHAKE_256) on keyArn.
+  transcriptSigning:
+    keyId: ""
+    keyArn: ""
   requestSecretReferences:
     # Exact environment variable names a request may name as env:NAME
     # (case-sensitive), e.g. ["HONUA_IMPORT_GEOSERVICES_TOKEN"].

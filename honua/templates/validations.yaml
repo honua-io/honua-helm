@@ -1,4 +1,5 @@
 {{- include "honua.validateManagedKeys" . -}}
+{{- include "honua.validateTranscriptSigning" . -}}
 {{- /*
   Single validation layer for the chart's cross-field / render-time guards.
 
