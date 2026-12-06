@@ -185,7 +185,11 @@ provider or hybrid transport qualification.
 The chart serves HTTP on port 8080 and delegates the TLS listener and its
 negotiation policy to the ingress or load-balancer controller. Apply the
 controller's settings, then verify the actual listener from a client that
-can reach it. Helm rendering verifies the annotations only.
+can reach it. Helm rendering verifies the Service and Ingress annotations only;
+it cannot inspect the controller binary, its OpenSSL or BoringSSL build, or
+live listener negotiations.
+
+### AWS Load Balancer Controller (NLB)
 
 This site override uses an internal NLB managed by the AWS Load Balancer
 Controller. Set `aws-load-balancer-type` when creating the Service and use an
@@ -195,6 +199,12 @@ emit HSTS for requests forwarded through that target. The production ingress-ngi
 deny rule does not apply to direct Service traffic. Restrict all access to the
 NLB to the intended network and enforce any route-level restrictions at your
 gateway if the deployment needs them.
+
+When consuming the `honua-iac` `aws-eks` module with a managed ACM certificate,
+set `ingress_tls_policy = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"` so the
+module emits `service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy`
+in `ingress_service_annotations`, and layer the AWS Load Balancer Controller
+NLB type, target type, scheme, and `tcp` backend protocol annotations below.
 
 ```yaml
 config:
@@ -224,6 +234,91 @@ probe and correlate the results with `tls_protocol_version` and
 [NLB TLS policies](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/describe-ssl-policies.html)
 [NLB access logs](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/load-balancer-access-logs.html)
 [Per-hop TLS probe](https://github.com/honua-io/honua-iac/blob/trunk/docs/tls-qualification.md)
+
+### ingress-nginx hybrid ML-KEM prerequisites
+
+The chart's `ingress.enabled=true` path emits a standard `networking.k8s.io/v1`
+Ingress targeting the chart's HTTP Service on port 8080 (with `ingress.denyPaths`
+protecting `/metrics` in staging and production overlays). Hybrid ML-KEM key
+exchange (`X25519MLKEM768`) is a cluster-wide controller setting, not a per-Ingress
+annotation:
+
+- Verify the deployed `ingress-nginx` controller binary is linked against
+  **OpenSSL 3.5 or newer**. Controller builds linked against OpenSSL 3.0–3.4 do
+  not support `X25519MLKEM768` and either reject the curve name or silently fall
+  back to classical `X25519`.
+- Configure the controller's global `ConfigMap` (`ssl-protocols` and
+  `ssl-ecdh-curve`) to prefer `X25519MLKEM768` while retaining classical
+  fallback:
+
+```yaml
+# ingress-nginx controller ConfigMap (cluster-managed, outside this chart)
+data:
+  ssl-protocols: "TLSv1.3 TLSv1.2"
+  ssl-ecdh-curve: "X25519MLKEM768:X25519:prime256v1:secp384r1"
+```
+
+- Set `config.env.Public__BaseUrl` to the external `https://` URL and
+  `config.env.SecurityHeaders__HstsHttpsOnly: "false"` when the controller
+  forwards plain HTTP to Honua pods, then run `probe-tls-hybrid.py` against the
+  live Ingress hostname to confirm `X25519MLKEM768` selection and classical
+  compatibility.
+
+### Gateway API and Envoy Gateway
+
+This chart does not render Gateway API CRDs (`Gateway`, `HTTPRoute`, or
+`ClientTrafficPolicy`). To front Honua with Envoy Gateway or another Gateway
+API controller that supports hybrid ML-KEM key exchange:
+
+- Keep `ingress.enabled: false` and `service.type: ClusterIP` on the chart.
+- Attach a cluster-managed `HTTPRoute` targeting the chart Service on port
+  `8080` (and enforce any `/metrics` route deny policy on the `HTTPRoute` or
+  gateway policy).
+- Set `config.env.Public__BaseUrl` to the public `https://` origin and
+  `config.env.SecurityHeaders__HstsHttpsOnly: "false"` for the HTTP backend hop.
+- Confirm the gateway's TLS stack (for example Envoy linked against a BoringSSL
+  release with `X25519MLKEM768` enabled) negotiates TLS 1.3 hybrid key exchange
+  on the `Gateway` listener, and record live `probe-tls-hybrid.py` receipts.
+
+## Studio transcript signing
+
+`security.transcriptSigning` configures an opt-in AWS KMS ML-DSA-65 signing key
+for Studio AI model transcripts (`StudioAiProxy:TranscriptSigning`). Both fields
+default to empty strings and render nothing when unset.
+
+```yaml
+serviceAccount:
+  create: false
+  name: honua-workload
+security:
+  transcriptSigning:
+    keyId: approved-model-key
+    keyArn: arn:aws:kms:us-west-2:123456789012:key/33333333-3333-3333-3333-333333333333
+```
+
+When enabled, the chart renders `StudioAiProxy__TranscriptSigning__KeyId` and
+`StudioAiProxy__TranscriptSigning__KeyArn` on the serving `Deployment` only.
+The pre-upgrade migration Job and geoprocessing Kubernetes Jobs never receive
+transcript signing settings or permissions. Grant `kms:GetPublicKey` and
+`kms:Sign` (restricted with `kms:SigningAlgorithm = ML_DSA_SHAKE_256`) on the
+immutable key ARN to the named server ServiceAccount's IAM role only.
+
+Template validation enforces:
+
+- Both `keyId` (1–128 letters, digits, dots, underscores, or hyphens) and
+  `keyArn` (an immutable AWS KMS key ARN, never an alias) must be set together.
+- A named `serviceAccount.name` (not empty or `default`) is required.
+- Legacy private signing keys and private key references
+  (`HONUA_TRANSCRIPT_SIGNING_KEY`, `StudioAiProxy__TranscriptSigning__PrivateKey*`)
+  are always rejected in `config.env`, `secret.env`, `extraEnv`, and worker
+  overrides.
+- Duplicate `StudioAiProxy__TranscriptSigning__KeyId` or `KeyArn` entries in
+  environment overrides are rejected while `security.transcriptSigning` is set.
+
+When deploying on EKS with `honua-iac`, pass `transcript_signing` to `aws-eks`
+and copy its `chart_transcript_signing` output directly into
+`security.transcriptSigning`. See the
+[AWS model transcript signing runbook](https://github.com/honua-io/honua-iac/blob/trunk/docs/devops/aws-transcript-signing.md).
 
 ## Licensing in 2026.1 and re-enabling in 2026.2
 
@@ -345,6 +440,7 @@ setting. See the
 | Routing | `service.*`, `ingress.*` | Ingress class, DNS, TLS, and annotations are platform-specific. |
 | Public paths | `ingress.denyPaths` | Path prefixes the ingress controller refuses for every client, rendered as a second ingress-nginx Ingress with `denylist-source-range`. The stage and prod overlays list `/metrics`; render fails for another `ingress.className` while it is set. |
 | Network policy | `networkPolicy.*` | Opt-in NetworkPolicy for the server pods: the server port from the ingress controller and same-release pods, egress to DNS, the listed TCP ports (5432, 443), the OTLP collector port and `extraTo`. Render fails when it would admit every source. |
+| Studio transcript signing | `security.transcriptSigning.*` | Opt-in AWS KMS ML-DSA-65 Studio transcript signer (`keyId`, `keyArn`), rendered on the serving Deployment only; see [Studio transcript signing](#studio-transcript-signing). |
 | Secret reference allowlist | `security.requestSecretReferences.*` | Deny-by-default allowlist for request-supplied secret references; see [Request-supplied secret references](#request-supplied-secret-references). |
 | Runtime config | `config.create`, `config.name`, `config.env.*` | Non-secret application settings are stored in a ConfigMap unless an external ConfigMap is named. |
 | Scheduling | `nodeSelector`, `tolerations`, `affinity`, `podAnnotations`, `podLabels` | Platform placement and metadata hooks. `podLabels` must not set `app.kubernetes.io/component` (chart-owned, value `server`). |
