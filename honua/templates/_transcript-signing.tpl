@@ -38,6 +38,13 @@
 {{- if or (not .Values.serviceAccount.name) (eq .Values.serviceAccount.name "default") -}}
 {{- fail "security.transcriptSigning requires a named server serviceAccount bound to the AWS KMS signing role." -}}
 {{- end -}}
+{{- if eq (include "honua.migrationsJob.enabled" .) "true" -}}
+{{- $migrationSa := trim (toString (dig "job" "serviceAccountName" "" (.Values.migrations | default dict))) -}}
+{{- $resolvedMigrationSa := include "honua.migrationsJob.serviceAccountName" . -}}
+{{- if or (not $migrationSa) (eq $resolvedMigrationSa "default") (eq $resolvedMigrationSa (include "honua.serviceAccountName" .)) -}}
+{{- fail "security.transcriptSigning with migrations.job.enabled requires a dedicated migrations.job.serviceAccountName distinct from serviceAccount.name so the migration Job does not inherit KMS transcript signing permissions." -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- $gp := include "honua.gpJobs.values" . | fromJson -}}
 {{- range $source := list .Values.config.env .Values.secret.env -}}

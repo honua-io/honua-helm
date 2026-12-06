@@ -4,3 +4,6 @@ security:
   transcriptSigning:
     keyId: approved-model-key
     keyArn: arn:aws:kms:us-west-2:123456789012:key/33333333-3333-3333-3333-333333333333
+migrations:
+  job:
+    serviceAccountName: honua-migrate

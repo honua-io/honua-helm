@@ -271,9 +271,10 @@ This chart does not render Gateway API CRDs (`Gateway`, `HTTPRoute`, or
 API controller that supports hybrid ML-KEM key exchange:
 
 - Keep `ingress.enabled: false` and `service.type: ClusterIP` on the chart.
-- Attach a cluster-managed `HTTPRoute` targeting the chart Service on port
-  `8080` (and enforce any `/metrics` route deny policy on the `HTTPRoute` or
-  gateway policy).
+- Attach a cluster-managed `HTTPRoute` targeting the chart Service on its
+  configured `service.port` (default `80`, which forwards to container
+  `service.targetPort` `8080`), and enforce any `/metrics` route deny policy on
+  the `HTTPRoute` or gateway policy.
 - Set `config.env.Public__BaseUrl` to the public `https://` origin and
   `config.env.SecurityHeaders__HstsHttpsOnly: "false"` for the HTTP backend hop.
 - Confirm the gateway's TLS stack (for example Envoy linked against a BoringSSL
@@ -301,13 +302,19 @@ When enabled, the chart renders `StudioAiProxy__TranscriptSigning__KeyId` and
 The pre-upgrade migration Job and geoprocessing Kubernetes Jobs never receive
 transcript signing settings or permissions. Grant `kms:GetPublicKey` and
 `kms:Sign` (restricted with `kms:SigningAlgorithm = ML_DSA_SHAKE_256`) on the
-immutable key ARN to the named server ServiceAccount's IAM role only.
+immutable key ARN to the named server ServiceAccount's IAM role only. When
+`migrations.job.enabled=true`, configure a dedicated
+`migrations.job.serviceAccountName` distinct from `serviceAccount.name` and bind
+it to an IAM role carrying only the database and managed wrapping key grants so
+the migration Job does not inherit KMS transcript signing permissions.
 
 Template validation enforces:
 
 - Both `keyId` (1–128 letters, digits, dots, underscores, or hyphens) and
   `keyArn` (an immutable AWS KMS key ARN, never an alias) must be set together.
 - A named `serviceAccount.name` (not empty or `default`) is required.
+- When `migrations.job.enabled=true`, `migrations.job.serviceAccountName` must
+  be explicitly set to a non-default account distinct from `serviceAccount.name`.
 - Legacy private signing keys and private key references
   (`HONUA_TRANSCRIPT_SIGNING_KEY`, `StudioAiProxy__TranscriptSigning__PrivateKey*`)
   are always rejected in `config.env`, `secret.env`, `extraEnv`, and worker

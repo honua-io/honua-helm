@@ -51,11 +51,15 @@ def assert_enabled_scoped_to_serving_deployment():
         '--set', 'geoprocessing.kubernetesJobs.serviceAccount.name=honua-gp-worker',
         '--set', 'geoprocessing.kubernetesJobs.workload.index=2',
     )
-    deployment_env = env_map(find_kind(manifests, 'Deployment'))
+    deployment = find_kind(manifests, 'Deployment')
+    deployment_env = env_map(deployment)
+    assert deployment['spec']['template']['spec']['serviceAccountName'] == 'honua-workload'
     assert deployment_env['StudioAiProxy__TranscriptSigning__KeyId'] == KEY_ID
     assert deployment_env['StudioAiProxy__TranscriptSigning__KeyArn'] == KEY_ARN
 
-    migrate_env = env_map(find_kind(manifests, 'Job', '-migrate'))
+    migrate_job = find_kind(manifests, 'Job', '-migrate')
+    assert migrate_job['spec']['template']['spec']['serviceAccountName'] == 'honua-migrate'
+    migrate_env = env_map(migrate_job)
     assert not any('TranscriptSigning' in name for name in migrate_env)
 
     gp_config = find_kind(manifests, 'ConfigMap', '-gp-worker-env')
@@ -105,6 +109,29 @@ def assert_validation_failures():
         assert expected in err, f'{label}: expected {expected!r} in {err!r}'
 
 
+def assert_migration_sa_isolation_failures():
+    with_managed_keys = [
+        ('shared migration SA on install', ('--set', 'migrations.job.serviceAccountName=honua-workload')),
+        ('shared migration SA on upgrade', ('--is-upgrade', '--set', 'migrations.job.serviceAccountName=honua-workload')),
+        ('empty migration SA with pre-created server SA', ('--set', 'serviceAccount.create=false', '--set', 'migrations.job.serviceAccountName=')),
+        ('empty migration SA on upgrade', ('--is-upgrade', '--set', 'migrations.job.serviceAccountName=')),
+    ]
+    for label, extra in with_managed_keys:
+        err = render('-f', 'honua/ci-values/transcript-signing.yaml', '--set', 'migrations.job.enabled=true', *extra, succeeds=False)
+        assert 'dedicated migrations.job.serviceAccountName' in err, f'{label}: unexpected error {err!r}'
+
+    for label, value in [('empty migration SA on install', ''), ('default migration SA', 'default')]:
+        err = render(
+            '-f', 'honua/ci-values/transcript-signing.yaml',
+            '--set', 'serviceAccount.name=honua-workload',
+            '--set', 'migrations.job.enabled=true',
+            '--set', f'migrations.job.serviceAccountName={value}',
+            base_files=('honua/ci-values/base.yaml',),
+            succeeds=False,
+        )
+        assert 'dedicated migrations.job.serviceAccountName' in err, f'{label}: unexpected error {err!r}'
+
+
 def assert_legacy_config_env_stays_nonbreaking():
     manifests = render(
         '--set', f'config.env.StudioAiProxy__TranscriptSigning__KeyId={KEY_ID}',
@@ -143,6 +170,7 @@ def main():
     assert_disabled_by_default()
     assert_enabled_scoped_to_serving_deployment()
     assert_validation_failures()
+    assert_migration_sa_isolation_failures()
     assert_legacy_config_env_stays_nonbreaking()
     assert_aws_nlb_hybrid_tls_service_contract()
     print('Studio transcript signing and hybrid TLS ingress contract passed.')
