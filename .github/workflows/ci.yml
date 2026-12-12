@@ -910,7 +910,7 @@ jobs:
           set +e
           helm template honua ./honua \
             -f honua/ci-values/base.yaml \
-            --set config.env.HONUA_OPENTELEMETRY=true \
+            --set config.env.Tracing__Enabled=true \
             > /tmp/honua-rendered-observability-no-receiver.yaml 2>&1
           status=$?
           set -e

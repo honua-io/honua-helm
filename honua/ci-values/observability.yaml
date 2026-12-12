@@ -5,8 +5,7 @@
 config:
   env:
     ASPNETCORE_ENVIRONMENT: "Test"
-    HONUA_OBSERVABILITY: "true"
-    HONUA_OPENTELEMETRY: "true"
+    Tracing__Enabled: "true"
 
 observability:
   otlpEndpoint: "http://otel-collector.observability.svc:4317"

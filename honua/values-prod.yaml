@@ -85,8 +85,7 @@ ingress:
 
 config:
   env:
-    HONUA_OBSERVABILITY: "true"
-    HONUA_OPENTELEMETRY: "true"
+    Tracing__Enabled: "true"
     Deployment__Mode: "SingleInstance"
     Public__BaseUrl: "https://honua.example.com"
     ASPNETCORE_ENVIRONMENT: "Production"

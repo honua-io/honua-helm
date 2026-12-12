@@ -21,8 +21,7 @@ resources:
 
 config:
   env:
-    HONUA_OBSERVABILITY: "false"
-    HONUA_OPENTELEMETRY: "false"
+    Tracing__Enabled: "false"
     Deployment__Mode: "SingleInstance"
     Public__BaseUrl: "http://honua.local"
     ASPNETCORE_ENVIRONMENT: "Development"
