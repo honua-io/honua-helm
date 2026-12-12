@@ -281,10 +281,12 @@ API controller that supports hybrid ML-KEM key exchange:
   release with `X25519MLKEM768` enabled) negotiates TLS 1.3 hybrid key exchange
   on the `Gateway` listener, and record live `probe-tls-hybrid.py` receipts.
 
-## Studio transcript signing
+## Studio transcript signing (deprecated)
+
+> **Deprecated (Platform ADR-0081):** `StudioAiProxy` and the embedded Studio workspace are retired under Platform ADR-0081. Leave `security.transcriptSigning` unset on post-ADR-0081 Honua Server releases; the values contract remains non-breaking within chart 0.x for existing overlays.
 
 `security.transcriptSigning` configures an opt-in AWS KMS ML-DSA-65 signing key
-for Studio AI model transcripts (`StudioAiProxy:TranscriptSigning`). Both fields
+for legacy Studio AI model transcripts (`StudioAiProxy:TranscriptSigning`). Both fields
 default to empty strings and render nothing when unset.
 
 ```yaml
@@ -447,7 +449,7 @@ setting. See the
 | Routing | `service.*`, `ingress.*` | Ingress class, DNS, TLS, and annotations are platform-specific. |
 | Public paths | `ingress.denyPaths` | Path prefixes the ingress controller refuses for every client, rendered as a second ingress-nginx Ingress with `denylist-source-range`. The stage and prod overlays list `/metrics`; render fails for another `ingress.className` while it is set. |
 | Network policy | `networkPolicy.*` | Opt-in NetworkPolicy for the server pods: the server port from the ingress controller and same-release pods, egress to DNS, the listed TCP ports (5432, 443), the OTLP collector port and `extraTo`. Render fails when it would admit every source. |
-| Studio transcript signing | `security.transcriptSigning.*` | Opt-in AWS KMS ML-DSA-65 Studio transcript signer (`keyId`, `keyArn`), rendered on the serving Deployment only; see [Studio transcript signing](#studio-transcript-signing). |
+| Studio transcript signing | `security.transcriptSigning.*` | *(Deprecated by Platform ADR-0081.)* Opt-in AWS KMS ML-DSA-65 legacy Studio transcript signer (`keyId`, `keyArn`), rendered on the serving Deployment only; see [Studio transcript signing (deprecated)](#studio-transcript-signing-deprecated). |
 | Secret reference allowlist | `security.requestSecretReferences.*` | Deny-by-default allowlist for request-supplied secret references; see [Request-supplied secret references](#request-supplied-secret-references). |
 | Runtime config | `config.create`, `config.name`, `config.env.*` | Non-secret application settings are stored in a ConfigMap unless an external ConfigMap is named. |
 | Scheduling | `nodeSelector`, `tolerations`, `affinity`, `podAnnotations`, `podLabels` | Platform placement and metadata hooks. `podLabels` must not set `app.kubernetes.io/component` (chart-owned, value `server`). |
