@@ -926,11 +926,23 @@ default
 
 {{- define "honua.serverVolumeMounts" -}}
 {{- $vault := eq (include "honua.managedKeysProvider" .) "VaultTransit" -}}
+{{- $hasCustomStorageMount := false -}}
+{{- range .Values.extraVolumeMounts }}
+{{- if eq (default "" .mountPath) "/var/lib/honua/storage" }}
+{{- $hasCustomStorageMount = true }}
+{{- end }}
+{{- end }}
 {{- if or .Values.tmpVolume.enabled .Values.extraVolumeMounts $vault }}
 volumeMounts:
   {{- if .Values.tmpVolume.enabled }}
   - name: tmp
     mountPath: /tmp
+    subPath: tmp
+  {{- if not $hasCustomStorageMount }}
+  - name: tmp
+    mountPath: /var/lib/honua/storage
+    subPath: storage
+  {{- end }}
   {{- end }}
   {{- if $vault }}
   - name: honua-vault-jwt
