@@ -471,7 +471,6 @@ config:
   create: true
   name: ""
   env:
-    HONUA_OBSERVABILITY: "false"
     HONUA_OPENTELEMETRY: "false"
     # SingleInstance runs one coordinated server. Set MultiNode for horizontally
     # scaled HA; MultiNode additionally requires a shared cloud

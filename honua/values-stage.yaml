@@ -67,7 +67,6 @@ ingress:
 
 config:
   env:
-    HONUA_OBSERVABILITY: "true"
     HONUA_OPENTELEMETRY: "true"
     Deployment__Mode: "SingleInstance"
     Public__BaseUrl: "https://honua-stage.example.com"
