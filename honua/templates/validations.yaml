@@ -137,9 +137,10 @@
        chart cannot ship "observability on, nothing listening". A receiver is an
        OTLP collector endpoint, a Prometheus ServiceMonitor, or Prometheus scrape
        annotations. */ -}}
+{{- $tracing := lower (trim (toString (default "" (get $configEnv "Tracing__Enabled")))) -}}
 {{- $otel := lower (trim (toString (default "" (get $configEnv "HONUA_OPENTELEMETRY")))) -}}
 {{- $obs := lower (trim (toString (default "" (get $configEnv "HONUA_OBSERVABILITY")))) -}}
-{{- if or (eq $otel "true") (eq $obs "true") -}}
+{{- if or (eq $tracing "true") (eq $otel "true") (eq $obs "true") -}}
 {{- $observability := .Values.observability | default dict -}}
 {{- $metrics := .Values.metrics | default dict -}}
 {{- $serviceMonitor := get $metrics "serviceMonitor" | default dict -}}
