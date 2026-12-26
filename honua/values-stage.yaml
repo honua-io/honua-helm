@@ -1,6 +1,9 @@
 # Staging overlay for release-candidate validation.
 # Pair this file with a site-specific override for ingress class, DNS, TLS, image
-# tag, and the pre-created runtime secret name when defaults do not match.
+# digest, and the pre-created runtime secret name when defaults do not match. Set
+# security.managedKeys for server images with managed key custody (required
+# outside Development and Test; raw secret-channel keys are rejected at render
+# time). See docs/values-contract.md for the workload identity setup.
 #
 # This overlay ships a single-instance deployment (replicaCount: 1,
 # Deployment__Mode=SingleInstance) so it is internally consistent and works out
