@@ -14,8 +14,10 @@ supportTelemetry:
   instanceUrl: "https://gis.example.com"
   intervalSeconds: 120
   includeOpsFindings: true
+config:
+  env:
+    ASPNETCORE_ENVIRONMENT: "Test"
 secret:
   env:
     ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=honua;Username=honua;Password=ci-password"
     HONUA_ADMIN_PASSWORD: "CiAdminPassword1!"
-    Security__ConnectionEncryption__MasterKey: "ci-connection-encryption-master-key-00000001"

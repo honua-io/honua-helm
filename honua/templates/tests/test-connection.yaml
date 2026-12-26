@@ -34,35 +34,52 @@ spec:
       volumeMounts:
         - name: tmp
           mountPath: /tmp
+      env:
+        - name: TEST_URL
+          value: {{ printf "http://%s:%v/healthz/ready" (include "honua.fullname" .) .Values.service.port | quote }}
+        - name: TEST_HOST_HEADER
+          value: {{ ternary (index .Values.ingress.hosts 0).host "" (and .Values.ingress.enabled (gt (len .Values.ingress.hosts) 0)) | quote }}
+        - name: RELEASE_ID
+          value: {{ default "<unset>" .Values.release.id | quote }}
+        - name: RELEASE_MANIFEST
+          value: {{ default "<unset>" .Values.release.manifest | quote }}
+        - name: RELEASE_DIGEST
+          value: {{ default "<unset>" .Values.release.digest | quote }}
+        - name: IMAGE_REFERENCE
+          value: {{ include "honua.imageReference" . | quote }}
+        - name: CHART_VERSION
+          value: {{ .Chart.Version | quote }}
+        - name: APP_VERSION
+          value: {{ include "honua.appVersion" . | quote }}
+        - name: TEST_ATTEMPTS
+          value: {{ dig "attempts" 30 (dig "connection" dict (.Values.tests | default dict)) | int | toString | quote }}
+        - name: TEST_SLEEP_SECONDS
+          value: {{ dig "sleepSeconds" 5 (dig "connection" dict (.Values.tests | default dict)) | int | toString | quote }}
       command:
         - sh
         - -c
         - |
           set -e
-          url="http://{{ include "honua.fullname" . }}:{{ .Values.service.port }}/healthz/ready"
-          host_header="{{- if and .Values.ingress.enabled (gt (len .Values.ingress.hosts) 0) -}}{{ (index .Values.ingress.hosts 0).host }}{{- end -}}"
-          echo "release.id={{ default "<unset>" .Values.release.id }}"
-          echo "release.manifest={{ default "<unset>" .Values.release.manifest }}"
-          echo "release.digest={{ default "<unset>" .Values.release.digest }}"
-          echo "image.reference={{ include "honua.imageReference" . }}"
-          echo "chart.version={{ .Chart.Version }}"
-          echo "app.version={{ include "honua.appVersion" . }}"
-          echo "readiness.contract=/healthz/ready returns success after Honua startup and migrations are complete"
-          attempts={{ dig "attempts" 30 (dig "connection" dict (.Values.tests | default dict)) }}
-          sleep_seconds={{ dig "sleepSeconds" 5 (dig "connection" dict (.Values.tests | default dict)) }}
+          printf 'release.id=%s\n' "$RELEASE_ID"
+          printf 'release.manifest=%s\n' "$RELEASE_MANIFEST"
+          printf 'release.digest=%s\n' "$RELEASE_DIGEST"
+          printf 'image.reference=%s\n' "$IMAGE_REFERENCE"
+          printf 'chart.version=%s\n' "$CHART_VERSION"
+          printf 'app.version=%s\n' "$APP_VERSION"
+          printf 'readiness.contract=/healthz/ready returns success after Honua startup and migrations are complete\n'
           i=1
-          while [ "$i" -le "$attempts" ]; do
-            if [ -n "${host_header}" ] && curl -fsS --max-time 10 -H "Host: ${host_header}" "$url" >/dev/null; then
-              echo "readiness check passed: $url"
+          while [ "$i" -le "$TEST_ATTEMPTS" ]; do
+            if [ -n "$TEST_HOST_HEADER" ] && curl -fsS --connect-timeout 5 --max-time 10 -H "Host: $TEST_HOST_HEADER" "$TEST_URL" >/dev/null; then
+              printf 'readiness check passed: %s\n' "$TEST_URL"
               exit 0
             fi
-            if [ -z "${host_header}" ] && curl -fsS --max-time 10 "$url" >/dev/null; then
-              echo "readiness check passed: $url"
+            if [ -z "$TEST_HOST_HEADER" ] && curl -fsS --connect-timeout 5 --max-time 10 "$TEST_URL" >/dev/null; then
+              printf 'readiness check passed: %s\n' "$TEST_URL"
               exit 0
             fi
-            echo "[$i/$attempts] waiting for readiness at $url"
+            printf '[%s/%s] waiting for readiness at %s\n' "$i" "$TEST_ATTEMPTS" "$TEST_URL"
             i=$((i + 1))
-            sleep "$sleep_seconds"
+            sleep "$TEST_SLEEP_SECONDS"
           done
-          echo "readiness check failed after $attempts attempts: $url"
+          printf 'readiness check failed after %s attempts: %s\n' "$TEST_ATTEMPTS" "$TEST_URL"
           exit 1

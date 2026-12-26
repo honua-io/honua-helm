@@ -13,6 +13,10 @@ metadata:
     {{- include "honua.releaseAnnotations" . | nindent 4 }}
 spec:
   backoffLimit: 0
+  {{- $pfRetries := int (default 3 .Values.preflight.retries) }}
+  {{- $pfTimeout := int (default 5 .Values.preflight.timeoutSeconds) }}
+  {{- $pfDelay := int (default 3 .Values.preflight.retryDelaySeconds) }}
+  activeDeadlineSeconds: {{ max 300 (add (mul $pfRetries (add $pfTimeout $pfDelay) 2) 60) }}
   template:
     metadata:
       labels:
@@ -35,6 +39,13 @@ spec:
           imagePullPolicy: {{ .Values.preflight.image.pullPolicy }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
           env:
             - name: HONUA_PREFLIGHT_TIMEOUT_SECONDS
               value: {{ .Values.preflight.timeoutSeconds | quote }}
