@@ -44,6 +44,13 @@ spec:
           imagePullPolicy: {{ .Values.preflight.image.pullPolicy }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
           env:
             - name: HONUA_GP_JOB_NAMESPACE
               value: {{ $namespace | quote }}
@@ -69,7 +76,7 @@ spec:
                   "$HONUA_GP_JOB_NAMESPACE" "$1" "$2" "$3" "${4:-}")
                 attempt=1
                 while :; do
-                  if response=$(curl --silent --show-error --fail --max-time 10 --cacert "$sa/ca.crt" \
+                  if response=$(curl --silent --show-error --fail --connect-timeout 5 --max-time 10 --cacert "$sa/ca.crt" \
                       -H "Authorization: Bearer $(cat "$sa/token")" -H "Content-Type: application/json" \
                       -X POST --data "$body" "$api/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"); then
                     break

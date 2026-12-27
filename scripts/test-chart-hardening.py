@@ -330,6 +330,34 @@ def check_managed_wrapping_keys():
     assert 'Remove Operations__SecretChannel__VaultRole' in error, error
 
 
+def check_job_and_hook_hardening():
+    payload = 'build-$(id)"`echo injected`'
+    manifests = render(BASE, '--set-string', f'release.manifest={payload}')
+    [test_pod] = of_kind(manifests, 'Pod')
+    test_container = test_pod['spec']['containers'][0]
+    script = '\n'.join(test_container['command'])
+    assert payload not in script, 'release.manifest must not be interpolated into shell script'
+    test_env = {entry['name']: entry.get('value') for entry in test_container['env']}
+    assert test_env['RELEASE_MANIFEST'] == payload
+
+    [preflight] = [item for item in of_kind(manifests, 'Job')
+                   if item['metadata']['name'].endswith('-preflight')]
+    assert preflight['spec']['activeDeadlineSeconds'] >= 300
+    assert preflight['spec']['template']['spec']['containers'][0]['resources']['limits']
+
+    [license_job] = [item for item in of_kind(render(BASE, '--set-json', 'config={"create":true,"env":{"ASPNETCORE_ENVIRONMENT":"Test"}}'), 'Job')
+                     if item['metadata']['name'].endswith('-preflight-license-status')]
+    assert license_job['spec']['template']['spec']['containers'][0]['resources']['limits']
+    [null_env_license_job] = [item for item in of_kind(render(BASE, '--set', 'config.env.Public__BaseUrl=null'), 'Job')
+                              if item['metadata']['name'].endswith('-preflight-license-status')]
+    assert null_env_license_job['spec']['template']['spec']['containers'][0]['resources']['limits']
+
+    gp_manifests = render(GP)
+    [rbac_job] = [item for item in of_kind(gp_manifests, 'Job')
+                  if item['metadata']['name'].endswith('-gp-rbac-check')]
+    assert rbac_job['spec']['template']['spec']['containers'][0]['resources']['limits']
+
+
 check_network_policy()
 check_network_policy_options()
 check_stage_digest_pin()
@@ -337,4 +365,5 @@ check_metrics_refused_at_ingress()
 check_gp_admission_policy()
 check_service_monitor_credentials()
 check_managed_wrapping_keys()
+check_job_and_hook_hardening()
 print('chart hardening render regressions passed')

@@ -41,8 +41,9 @@ spec:
               value: "http://{{ include "honua.fullname" . }}:{{ .Values.service.port }}/api/v1/admin/license/status"
             - name: HONUA_LICENSE_STATUS_HOST
               {{- $statusHost := .Values.preflight.licenseStatusHost }}
-              {{- if and (not $statusHost) .Values.config.env.Public__BaseUrl }}
-              {{- $statusHost = (urlParse .Values.config.env.Public__BaseUrl).host }}
+              {{- $publicBaseUrl := dig "env" "Public__BaseUrl" "" (.Values.config | default dict) }}
+              {{- if and (not $statusHost) $publicBaseUrl }}
+              {{- $statusHost = (urlParse $publicBaseUrl).host }}
               {{- end }}
               {{- if and (not $statusHost) .Values.ingress.enabled (gt (len .Values.ingress.hosts) 0) }}
               {{- $statusHost = (index .Values.ingress.hosts 0).host }}
@@ -54,6 +55,13 @@ spec:
               value: "60"
             - name: HONUA_LICENSE_STATUS_DELAY
               value: "5"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
           envFrom:
             {{- if or .Values.secret.create .Values.secret.name }}
             - secretRef:

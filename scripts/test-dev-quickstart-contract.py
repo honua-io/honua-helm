@@ -123,7 +123,9 @@ def render_once():
     assert test_container['securityContext']['runAsNonRoot'] is True
     assert test_container['image'].startswith('curlimages/curl@sha256:')
     assert any(volume.get('name') == 'tmp' for volume in test_pod['spec']['volumes'])
-    assert 'attempts=60' in test_container['command'][-1]
+    test_env = {entry['name']: entry.get('value') for entry in test_container['env']}
+    assert test_env['TEST_ATTEMPTS'] == '60'
+    assert test_env['TEST_SLEEP_SECONDS'] == '10'
     notes_src = open('honua/templates/NOTES.txt', encoding='utf-8').read()
     assert 'Password' not in notes_src and 'adminPassword' not in notes_src
     for document in docs:
