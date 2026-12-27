@@ -38,7 +38,11 @@ spec:
         - name: TEST_URL
           value: {{ printf "http://%s:%v/healthz/ready" (include "honua.fullname" .) .Values.service.port | quote }}
         - name: TEST_HOST_HEADER
-          value: {{ ternary (index .Values.ingress.hosts 0).host "" (and .Values.ingress.enabled (gt (len .Values.ingress.hosts) 0)) | quote }}
+          {{- if and .Values.ingress.enabled (gt (len .Values.ingress.hosts) 0) }}
+          value: {{ (index .Values.ingress.hosts 0).host | quote }}
+          {{- else }}
+          value: ""
+          {{- end }}
         - name: RELEASE_ID
           value: {{ default "<unset>" .Values.release.id | quote }}
         - name: RELEASE_MANIFEST
